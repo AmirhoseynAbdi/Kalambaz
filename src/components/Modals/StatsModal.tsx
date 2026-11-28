@@ -9,6 +9,9 @@ import {
   Instagram,
   Download,
   Loader2,
+  BookOpen,
+  ExternalLink,
+  Bell,
 } from 'lucide-react';
 import { PlayerStats, WordEntry, EvaluationResult, GameStatus, DailyGameState } from '../../types';
 import { calculateGuessPoints, HINT_COST } from '../../game/wordleLogic';
@@ -18,6 +21,15 @@ import { ReferralCard } from '../ReferralCard';
 import { StreakCalendar } from '../StreakCalendar';
 import { getStreakTier, getStreakTierLabelFa } from '../../utils/streakCalendar';
 import { renderInstagramStoryBlob } from '../../utils/instagramShareCard';
+import {
+  PersianWordDefinition,
+  fetchPersianWordDefinition,
+} from '../../utils/persianDictionary';
+import {
+  NotificationPermissionState,
+  isNotificationsOptedOut,
+  shouldShowStatsNotificationCta,
+} from '../../utils/notifications';
 
 interface StatsModalProps {
   isOpen: boolean;
@@ -34,6 +46,9 @@ interface StatsModalProps {
   isLoggedIn?: boolean;
   username?: string;
   gameStates?: { [len: number]: DailyGameState };
+  notificationPermission?: NotificationPermissionState;
+  notificationsEnabled?: boolean;
+  onEnableNotifications?: () => void;
   onOpenLogin?: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -53,6 +68,9 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   isLoggedIn = false,
   username,
   gameStates,
+  notificationPermission = 'unsupported',
+  notificationsEnabled = false,
+  onEnableNotifications,
   onOpenLogin,
   onNotify,
 }) => {
@@ -66,12 +84,28 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   } | null>(null);
   const igPreviewRef = useRef<HTMLDivElement | null>(null);
 
-  // Reset Instagram preview when modal closes or puzzle changes
+  const [defOpen, setDefOpen] = useState(false);
+  const [defLoading, setDefLoading] = useState(false);
+  const [defError, setDefError] = useState<string | null>(null);
+  const [defWord, setDefWord] = useState<string | null>(null);
+  const [definitionData, setDefinitionData] = useState<PersianWordDefinition | null>(null);
+
+  // Reset Instagram preview & dictionary panel when modal closes or puzzle changes
   useEffect(() => {
     if (!isOpen) {
       setIgPreview(null);
+      setDefOpen(false);
     }
   }, [isOpen, wordLength, evaluations.length]);
+
+  useEffect(() => {
+    if (targetWord?.word && defWord && defWord !== targetWord.word) {
+      setDefOpen(false);
+      setDefinitionData(null);
+      setDefError(null);
+      setDefWord(null);
+    }
+  }, [targetWord?.word, defWord]);
 
   useEffect(() => {
     if (igPreview) {
@@ -210,6 +244,47 @@ export const StatsModal: React.FC<StatsModalProps> = ({
     triggerPngDownload(igPreview.dataUrl, igPreview.filename);
     onNotify?.('تصویر نتیجه کلمباز با موفقیت دانلود شد 📸');
   };
+
+  const handleToggleDefinition = async () => {
+    if (!targetWord?.word) return;
+    if (defOpen) {
+      setDefOpen(false);
+      return;
+    }
+
+    setDefOpen(true);
+    if (defWord === targetWord.word && (definitionData || defError)) {
+      return;
+    }
+
+    setDefLoading(true);
+    setDefError(null);
+    setDefWord(targetWord.word);
+    try {
+      const result = await fetchPersianWordDefinition(targetWord.word);
+      if (result) {
+        setDefinitionData(result);
+      } else {
+        setDefinitionData(null);
+        setDefError('معنی مستقیمی برای این واژه در فرهنگ لغت آنلاین پیدا نشد.');
+      }
+    } catch {
+      setDefinitionData(null);
+      setDefError('خطا در اتصال به فرهنگ لغت فارسی. لطفاً دوباره تلاش کنید.');
+    } finally {
+      setDefLoading(false);
+    }
+  };
+
+  const showNotificationCta =
+    Boolean(onEnableNotifications) &&
+    shouldShowStatsNotificationCta({
+      permission: notificationPermission,
+      enabled: notificationsEnabled,
+      optedOut: isNotificationsOptedOut(),
+      gamesWon: stats.gamesWon,
+      isLoggedIn,
+    });
 
   return (
     <div
@@ -350,8 +425,121 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                 )}
               </div>
 
+              {/* Definition Button + Expandable Persian Dictionary Card */}
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={handleToggleDefinition}
+                  disabled={defLoading}
+                  aria-expanded={defOpen}
+                  aria-label="مشاهده معنی کلمه در فرهنگ لغت"
+                  className={`w-full px-3 py-2 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition-colors ${
+                    darkMode
+                      ? 'bg-[#38295c] hover:bg-[#463473] text-[#e9d5ff]'
+                      : 'bg-white hover:bg-[#dcfce7] text-[#14532d] shadow-xs'
+                  }`}
+                >
+                  {defLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{defOpen ? 'بستن معنی کلمه' : 'معنی کلمه در فرهنگ لغت'}</span>
+                </button>
+
+                {defOpen && (
+                  <div
+                    role="region"
+                    aria-label="معنی کلمه از فرهنگ لغت فارسی"
+                    className={`mt-2.5 p-3 rounded-xl text-right ${
+                      darkMode
+                        ? 'bg-[#171126] text-[#f5f3ff]'
+                        : 'bg-white text-[#14532d] shadow-xs'
+                    }`}
+                  >
+                    {defLoading ? (
+                      <div className="flex items-center justify-center gap-2 py-2 text-xs font-bold opacity-80">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>در حال دریافت معنی «{targetWord.word}»…</span>
+                      </div>
+                    ) : definitionData ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-black text-sm">{definitionData.word}</span>
+                            {definitionData.partOfSpeech && (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                                  darkMode
+                                    ? 'bg-[#2e224b] text-[#c4b5fd]'
+                                    : 'bg-[#f3e8ff] text-[#6b21a8]'
+                                }`}
+                              >
+                                {definitionData.partOfSpeech}
+                              </span>
+                            )}
+                            {definitionData.pronunciation && (
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                                }`}
+                              >
+                                {definitionData.pronunciation}
+                              </span>
+                            )}
+                          </div>
+                          <a
+                            href={definitionData.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold hover:underline ${
+                              darkMode ? 'text-[#a78bfa]' : 'text-[#7e22ce]'
+                            }`}
+                          >
+                            <span>{definitionData.sourceLabel}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+
+                        <ol className="space-y-1.5 text-xs font-medium leading-relaxed">
+                          {definitionData.definitions.map((item, idx) => (
+                            <li key={idx} className="flex items-start gap-1.5">
+                              <span
+                                className={`font-black shrink-0 ${
+                                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                                }`}
+                              >
+                                {(idx + 1).toLocaleString('fa-IR')}.
+                              </span>
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    ) : (
+                      <div className="text-center space-y-2 py-1">
+                        <p className="text-xs font-semibold opacity-85">
+                          {defError || 'معنی این کلمه یافت نشد.'}
+                        </p>
+                        <a
+                          href={`https://fa.wiktionary.org/wiki/${encodeURIComponent(targetWord.word)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-1 text-[11px] font-extrabold hover:underline ${
+                            darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                          }`}
+                        >
+                          <span>جستجو در ویکی‌واژه فارسی</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* Quick Share Actions directly under completed puzzle */}
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handleOpenInstagramShare}
@@ -379,6 +567,52 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                   <span>{copied ? 'کپی شد! 🎉' : 'کپی نتیجه متنی'}</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* One-tap Daily Push Notification Activation Card (shown after 1 win or login if not yet enabled) */}
+          {showNotificationCta && (
+            <div
+              className={`mb-4 p-3 rounded-2xl flex items-center justify-between gap-2.5 ${
+                darkMode
+                  ? 'bg-[#2a1f45] text-[#f5f3ff]'
+                  : 'bg-[#f3e8ff] text-[#581c87]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    darkMode
+                      ? 'bg-[#163f2a] text-[#86efac]'
+                      : 'bg-[#15803d] text-white'
+                  }`}
+                >
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold truncate">
+                    اعلان یادآور کلمه روزانه
+                  </div>
+                  <div
+                    className={`text-[10px] font-semibold leading-snug ${
+                      darkMode ? 'text-[#c4b5fd]' : 'text-[#6b21a8]'
+                    }`}
+                  >
+                    با انتشار معماهای جدید، بلافاصله باخبر شوید
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onEnableNotifications}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold text-white shrink-0 active:scale-95 transition-colors ${
+                  darkMode
+                    ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                    : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                }`}
+              >
+                فعال‌سازی
+              </button>
             </div>
           )}
 

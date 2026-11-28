@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   shouldTriggerDailyNotification,
   getNotificationStatusLabel,
+  shouldAutoEnableNotificationsOnTrigger,
+  shouldShowStatsNotificationCta,
 } from './notifications';
 
 test('shouldTriggerDailyNotification triggers only when enabled, granted, unsolved, and not yet notified today', () => {
@@ -84,5 +86,132 @@ test('getNotificationStatusLabel returns accurate Persian status strings', () =>
   assert.equal(
     getNotificationStatusLabel('unsupported', false),
     'مرورگر شما از اعلان پشتیبانی نمی‌کند'
+  );
+});
+
+test('shouldAutoEnableNotificationsOnTrigger enables on first win and first login while respecting opt-out and denial', () => {
+  // First win with default permission and not yet prompted -> true
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_win',
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: false,
+    }),
+    true
+  );
+
+  // First login with default permission -> true even if first_win happened earlier
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_login',
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: false,
+    }),
+    true
+  );
+
+  // Already granted in browser but not yet enabled in app -> silently turns ON
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_login',
+      permission: 'granted',
+      enabled: false,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: true,
+    }),
+    true
+  );
+
+  // Already prompted for same trigger with default permission -> do not spam
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_win',
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: true,
+    }),
+    false
+  );
+
+  // Explicitly opted out in Settings -> respect user choice
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_login',
+      permission: 'default',
+      enabled: false,
+      optedOut: true,
+      alreadyAutoPromptedForTrigger: false,
+    }),
+    false
+  );
+
+  // Already enabled or denied/unsupported -> false
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_win',
+      permission: 'granted',
+      enabled: true,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAutoEnableNotificationsOnTrigger({
+      trigger: 'first_win',
+      permission: 'denied',
+      enabled: false,
+      optedOut: false,
+      alreadyAutoPromptedForTrigger: false,
+    }),
+    false
+  );
+});
+
+test('shouldShowStatsNotificationCta shows CTA after 1 win or login only when notifications are not active', () => {
+  assert.equal(
+    shouldShowStatsNotificationCta({
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      gamesWon: 0,
+      isLoggedIn: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldShowStatsNotificationCta({
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      gamesWon: 1,
+      isLoggedIn: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldShowStatsNotificationCta({
+      permission: 'default',
+      enabled: false,
+      optedOut: false,
+      gamesWon: 0,
+      isLoggedIn: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldShowStatsNotificationCta({
+      permission: 'granted',
+      enabled: true,
+      optedOut: false,
+      gamesWon: 3,
+      isLoggedIn: true,
+    }),
+    false
   );
 });

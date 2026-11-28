@@ -1,9 +1,48 @@
 import { getSessionToken } from './api';
 
 export type NotificationPermissionState = 'default' | 'granted' | 'denied' | 'unsupported';
+export type NotificationAutoTrigger = 'first_win' | 'first_login';
 
 const NOTIF_ENABLED_KEY = 'kalabaz_notifications_enabled_v1';
+const NOTIF_OPTED_OUT_KEY = 'kalabaz_notifications_opted_out_v1';
 const LAST_NOTIFIED_DATE_KEY = 'kalabaz_last_notified_date_v1';
+const AUTO_PROMPT_PREFIX = 'kalabaz_notif_auto_prompted_';
+
+/**
+ * Pure helper: determine whether push notifications should automatically activate
+ * (or prompt for permission) after a player's first win or first login.
+ */
+export function shouldAutoEnableNotificationsOnTrigger(params: {
+  trigger: NotificationAutoTrigger;
+  permission: NotificationPermissionState;
+  enabled: boolean;
+  optedOut: boolean;
+  alreadyAutoPromptedForTrigger: boolean;
+}): boolean {
+  if (params.permission === 'unsupported' || params.permission === 'denied') return false;
+  if (params.optedOut) return false;
+  if (params.permission === 'granted' && params.enabled) return false;
+  if (params.permission === 'granted' && !params.enabled) return true;
+  return !params.alreadyAutoPromptedForTrigger;
+}
+
+/**
+ * Pure helper: whether to show a compact one-tap notification activation CTA in StatsModal
+ * for players who have won at least once or signed in, if push notifications aren't active yet.
+ */
+export function shouldShowStatsNotificationCta(params: {
+  permission: NotificationPermissionState;
+  enabled: boolean;
+  optedOut: boolean;
+  gamesWon: number;
+  isLoggedIn: boolean;
+}): boolean {
+  if (params.gamesWon < 1 && !params.isLoggedIn) return false;
+  if (params.optedOut) return false;
+  if (params.permission === 'unsupported' || params.permission === 'denied') return false;
+  if (params.permission === 'granted' && params.enabled) return false;
+  return true;
+}
 
 /**
  * Pure helper: determine whether today's daily puzzle reminder notification should fire.
@@ -68,6 +107,38 @@ export function isDailyNotificationEnabled(): boolean {
 export function setDailyNotificationEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(NOTIF_ENABLED_KEY, enabled ? '1' : '0');
+  } catch {}
+}
+
+export function isNotificationsOptedOut(): boolean {
+  try {
+    return localStorage.getItem(NOTIF_OPTED_OUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setNotificationsOptedOut(optedOut: boolean): void {
+  try {
+    if (optedOut) {
+      localStorage.setItem(NOTIF_OPTED_OUT_KEY, '1');
+    } else {
+      localStorage.removeItem(NOTIF_OPTED_OUT_KEY);
+    }
+  } catch {}
+}
+
+export function hasAutoPromptedNotificationTrigger(trigger: NotificationAutoTrigger): boolean {
+  try {
+    return localStorage.getItem(`${AUTO_PROMPT_PREFIX}${trigger}_v1`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markAutoPromptedNotificationTrigger(trigger: NotificationAutoTrigger): void {
+  try {
+    localStorage.setItem(`${AUTO_PROMPT_PREFIX}${trigger}_v1`, '1');
   } catch {}
 }
 
@@ -183,6 +254,7 @@ export async function syncExistingPushSubscription(): Promise<void> {
  */
 export async function unsubscribeFromWebPush(): Promise<void> {
   setDailyNotificationEnabled(false);
+  setNotificationsOptedOut(true);
   if (
     typeof window === 'undefined' ||
     !('serviceWorker' in navigator) ||
@@ -252,7 +324,9 @@ export async function showKalabazNotification(
 /**
  * Request notification permission, subscribe to real Web Push on the backend, and send a confirmation notification.
  */
-export async function requestAndEnableNotifications(): Promise<{
+export async function requestAndEnableNotifications(options?: {
+  silentWelcome?: boolean;
+}): Promise<{
   ok: boolean;
   permission: NotificationPermissionState;
   pushSubscribed: boolean;
@@ -271,16 +345,58 @@ export async function requestAndEnableNotifications(): Promise<{
   }
 
   if (permission === 'granted') {
+    setNotificationsOptedOut(false);
     setDailyNotificationEnabled(true);
     const pushSubscribed = await subscribeToWebPush();
-    await showKalabazNotification(
-      '🥦 اعلان روزانه کلمباز فعال شد!',
-      'هر روز با انتشار کلمات جدید ۴، ۵ و ۶ حرفی حتی هنگام بسته بودن مرورگر به شما یادآوری می‌کنیم.',
-      'kalambaz-welcome'
-    );
+    if (!options?.silentWelcome) {
+      await showKalabazNotification(
+        '🥦 اعلان روزانه کلمباز فعال شد!',
+        'هر روز با انتشار کلمات جدید ۴، ۵ و ۶ حرفی حتی هنگام بسته بودن مرورگر به شما یادآوری می‌کنیم.',
+        'kalambaz-welcome'
+      );
+    }
     return { ok: true, permission: 'granted', pushSubscribed };
   }
 
   setDailyNotificationEnabled(false);
   return { ok: false, permission, pushSubscribed: false };
+}
+
+/**
+ * Automatically enable (or request permission for) Web Push notifications on first win or first login.
+ * Respects explicit user opt-out in Settings and avoids repeating the browser prompt for the same trigger.
+ */
+export async function autoEnableNotificationsOnMilestone(
+  trigger: NotificationAutoTrigger
+): Promise<{
+  attempted: boolean;
+  ok: boolean;
+  permission: NotificationPermissionState;
+  pushSubscribed: boolean;
+}> {
+  const permission = getBrowserNotificationPermission();
+  const enabled = isDailyNotificationEnabled();
+  const optedOut = isNotificationsOptedOut();
+  const alreadyPrompted = hasAutoPromptedNotificationTrigger(trigger);
+
+  if (
+    !shouldAutoEnableNotificationsOnTrigger({
+      trigger,
+      permission,
+      enabled,
+      optedOut,
+      alreadyAutoPromptedForTrigger: alreadyPrompted,
+    })
+  ) {
+    return { attempted: false, ok: permission === 'granted' && enabled, permission, pushSubscribed: false };
+  }
+
+  if (permission === 'default') {
+    markAutoPromptedNotificationTrigger(trigger);
+  }
+
+  const res = await requestAndEnableNotifications({
+    silentWelcome: permission === 'granted',
+  });
+  return { attempted: true, ...res };
 }

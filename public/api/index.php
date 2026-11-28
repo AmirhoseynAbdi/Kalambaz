@@ -575,4 +575,167 @@ if ($route === 'push/unsubscribe' && $method === 'POST') {
     sendJson(200, ['ok' => true, 'subscribed' => false]);
 }
 
+// 9. GET /api/word-definition — public Persian dictionary lookup (fa.wiktionary.org -> fa.wikipedia.org)
+if ($route === 'word-definition' && $method === 'GET') {
+    $rawWord = isset($_GET['word']) ? trim((string)$_GET['word']) : '';
+    $word = preg_replace('/[\x{064B}-\x{065F}\x{0670}]/u', '', $rawWord);
+    $word = str_replace(['ي', 'ك'], ['ی', 'ک'], (string)$word);
+    if (!preg_match('/^[\x{0600}-\x{06FF}\x{200C}]{2,16}$/u', $word)) {
+        sendJson(400, ['error' => 'کلمه فارسی معتبر وارد نشده است.']);
+    }
+
+    $httpGetJson = function (string $url) {
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_MAXREDIRS => 3,
+                CURLOPT_TIMEOUT => 5,
+                CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_HTTPHEADER => [
+                    'Accept: application/json',
+                    'User-Agent: Kalambaz/1.0 (https://kalambaz.ir)',
+                ],
+            ]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($body !== false && $code >= 200 && $code < 300) {
+                $decoded = json_decode($body, true);
+                return is_array($decoded) ? $decoded : null;
+            }
+            return null;
+        }
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'GET',
+                'timeout' => 5,
+                'header' => "Accept: application/json\r\nUser-Agent: Kalambaz/1.0 (https://kalambaz.ir)\r\n",
+            ],
+        ]);
+        $body = @file_get_contents($url, false, $ctx);
+        if ($body === false) return null;
+        $decoded = json_decode($body, true);
+        return is_array($decoded) ? $decoded : null;
+    };
+
+    $definition = null;
+
+    // 1. Persian Wiktionary
+    $wiktUrl = 'https://fa.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&titles=' . rawurlencode($word) . '&format=json';
+    $wiktData = $httpGetJson($wiktUrl);
+    if (is_array($wiktData) && isset($wiktData['query']['pages']) && is_array($wiktData['query']['pages'])) {
+        $firstPage = reset($wiktData['query']['pages']);
+        $extract = is_array($firstPage) && isset($firstPage['extract']) ? (string)$firstPage['extract'] : '';
+        if ($extract !== '') {
+            $lines = array_map('trim', preg_split('/\r?\n/', $extract) ?: []);
+            $startIdx = 0;
+            $endIdx = count($lines);
+            foreach ($lines as $idx => $ln) {
+                if (preg_match('/^==\s*فارسی\s*==$/u', $ln)) {
+                    $startIdx = $idx + 1;
+                    for ($j = $startIdx; $j < count($lines); $j++) {
+                        if (preg_match('/^==[^=].*==$/u', $lines[$j])) {
+                            $endIdx = $j;
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            $posMap = [
+                ['/اسم|نام/u', 'اسم'],
+                ['/صفت/u', 'صفت'],
+                ['/مصدر/u', 'مصدر'],
+                ['/فعل/u', 'فعل'],
+                ['/قید/u', 'قید'],
+                ['/حرف/u', 'حرف'],
+            ];
+            $ignoredRe = '/منابع|برگردان|ترجمه|مترادف|هم‌معنی|متضاد|جستارهای وابسته|پیوند به بیرون|مشتقات|واژه‌های مرتبط|ریشه|تلفظ|آوایش|املا|نگارش|یادداشت|پانویس|مثال|کاربرد/u';
+            $curHeading = '';
+            $pos = null;
+            $pron = null;
+            $defs = [];
+            for ($i = $startIdx; $i < $endIdx; $i++) {
+                $ln = $lines[$i];
+                if ($ln === '') continue;
+                if (preg_match('/^={2,5}\s*(.+?)\s*={2,5}$/u', $ln, $hm)) {
+                    $curHeading = trim($hm[1]);
+                    if ($pos === null && !preg_match($ignoredRe, $curHeading)) {
+                        foreach ($posMap as $pair) {
+                            if (preg_match($pair[0], $curHeading)) {
+                                $pos = $pair[1];
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (preg_match('/آوایش|تلفظ/u', $curHeading)) {
+                    if ($pron === null && mb_strlen($ln, 'UTF-8') <= 45) {
+                        $pron = trim(str_replace(["\u{200E}", "\u{200F}"], '', $ln));
+                    }
+                    continue;
+                }
+                if ($curHeading !== '' && preg_match($ignoredRe, $curHeading)) continue;
+                $clean = trim(preg_replace('/^[\s•·\-*–—۰-۹0-9.)]+/u', '', str_replace(["\u{200E}", "\u{200F}"], '', $ln)));
+                $clean = preg_replace('/\s+/u', ' ', $clean);
+                $strippedHead = trim(preg_replace('/[.:،؛!؟]/u', '', preg_replace('/\([^)]{1,24}\)/u', '', $clean)));
+                if ($clean === '' || $strippedHead === $word || mb_strlen($strippedHead, 'UTF-8') < 3) continue;
+                if (!preg_match('/[\x{0600}-\x{06FF}]{2,}/u', $clean)) continue;
+                if (preg_match('/^\([^)]{1,14}$/u', $clean)) continue;
+                if (mb_strlen($clean, 'UTF-8') > 220) {
+                    $clean = trim(mb_substr($clean, 0, 217, 'UTF-8')) . '…';
+                }
+                if (!in_array($clean, $defs, true)) {
+                    $defs[] = $clean;
+                    if (count($defs) >= 3) break;
+                }
+            }
+            if (count($defs) > 0) {
+                $definition = [
+                    'word' => $word,
+                    'partOfSpeech' => $pos,
+                    'pronunciation' => $pron,
+                    'definitions' => $defs,
+                    'source' => 'wiktionary',
+                    'sourceLabel' => 'ویکی‌واژه فارسی',
+                    'sourceUrl' => 'https://fa.wiktionary.org/wiki/' . rawurlencode($word),
+                ];
+            }
+        }
+    }
+
+    // 2. Fallback: Persian Wikipedia summary
+    if ($definition === null) {
+        $wikiUrl = 'https://fa.wikipedia.org/api/rest_v1/page/summary/' . rawurlencode($word);
+        $wikiData = $httpGetJson($wikiUrl);
+        if (
+            is_array($wikiData) &&
+            ($wikiData['type'] ?? '') !== 'disambiguation' &&
+            !empty($wikiData['extract'])
+        ) {
+            $raw = trim(preg_replace('/\s+/u', ' ', (string)$wikiData['extract']));
+            if (mb_strlen($raw, 'UTF-8') >= 12 && preg_match('/[\x{0600}-\x{06FF}]{3,}/u', $raw)) {
+                if (mb_strlen($raw, 'UTF-8') > 270) {
+                    $raw = trim(mb_substr($raw, 0, 267, 'UTF-8')) . '…';
+                }
+                $title = !empty($wikiData['title']) ? (string)$wikiData['title'] : $word;
+                $definition = [
+                    'word' => $word,
+                    'partOfSpeech' => null,
+                    'pronunciation' => null,
+                    'definitions' => [$raw],
+                    'source' => 'wikipedia',
+                    'sourceLabel' => 'ویکی‌پدیا فارسی',
+                    'sourceUrl' => 'https://fa.wikipedia.org/wiki/' . rawurlencode($title),
+                ];
+            }
+        }
+    }
+
+    sendJson(200, ['found' => $definition !== null, 'definition' => $definition]);
+}
+
 sendJson(404, ['error' => 'مسیر API یافت نشد.']);

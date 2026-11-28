@@ -53,12 +53,14 @@ import {
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   NotificationPermissionState,
+  NotificationAutoTrigger,
   getBrowserNotificationPermission,
   isDailyNotificationEnabled,
   getLastNotifiedDate,
   markDateNotified,
   shouldTriggerDailyNotification,
   requestAndEnableNotifications,
+  autoEnableNotificationsOnMilestone,
   showKalabazNotification,
   unsubscribeFromWebPush,
   syncExistingPushSubscription,
@@ -701,11 +703,31 @@ export default function App() {
     }
   }, [showToast]);
 
+  // Automatically turn on push notifications after 1st win or 1st login (respects user opt-out)
+  const handleAutoEnableNotifications = useCallback(
+    async (trigger: NotificationAutoTrigger) => {
+      const res = await autoEnableNotificationsOnMilestone(trigger);
+      setNotificationPermission(res.permission);
+      if (res.ok) {
+        setNotificationsEnabled(true);
+        markDateNotified(getTodayDateString());
+        if (res.attempted) {
+          showToast('اعلان روزانه کلمباز برای شما فعال شد! 🔔');
+        }
+      } else if (res.permission === 'denied') {
+        setNotificationsEnabled(false);
+      }
+    },
+    [showToast]
+  );
+
   // Handle Login / Signup
   const handleLoginSuccess = (account: UserAccount) => {
     const wasFirstWinPrompt = loginPromptReason === 'first_win';
     applyAccountState(account);
     syncExistingPushSubscription().catch(() => {});
+    // Automatically enable push notifications on first login so daily reminders work for everyone
+    void handleAutoEnableNotifications('first_login');
     setLoginPromptReason('default');
     showToast(`خوش آمدید، ${account.username}! استریک و امتیاز شما ذخیره شد.`);
     if (wasFirstWinPrompt) {
@@ -848,6 +870,11 @@ export default function App() {
       syncAccountData(updatedStats, newGameStates);
 
       if (isWin) {
+        // Trigger push notification opt-in right inside the winning Enter/Submit user gesture
+        if (updatedStats.gamesWon >= 1) {
+          void handleAutoEnableNotifications('first_win');
+        }
+
         const shouldPromptGuestAuth = (() => {
           if (currentAccount) return false;
           try {
@@ -895,6 +922,7 @@ export default function App() {
     currentGuess,
     currentLength,
     gameStates,
+    handleAutoEnableNotifications,
     settings.hardMode,
     settings.soundEnabled,
     showToast,
@@ -1176,6 +1204,9 @@ export default function App() {
         isLoggedIn={Boolean(currentAccount)}
         username={currentAccount?.username}
         gameStates={gameStates}
+        notificationPermission={notificationPermission}
+        notificationsEnabled={notificationsEnabled}
+        onEnableNotifications={handleEnableNotifications}
         onOpenLogin={() => {
           setLoginPromptReason('default');
           setIsLoginOpen(true);

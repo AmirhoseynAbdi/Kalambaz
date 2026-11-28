@@ -27,6 +27,12 @@ import {
   ensureAdminSchema,
   registerAdminRoutes,
 } from './src/server/adminRoutes.ts';
+import {
+  type PersianWordDefinition,
+  validateDictionaryWord,
+  parseWiktionaryExtract,
+  parseWikipediaSummary,
+} from './src/utils/persianDictionary.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -588,6 +594,86 @@ async function startServer() {
       console.error('Push unsubscribe error:', err);
       res.status(500).json({ error: 'خطا در لغو اشتراک اعلان.' });
     }
+  });
+
+  // Public Persian dictionary lookup proxy (fa.wiktionary.org -> fa.wikipedia.org fallback)
+  const definitionCache = new Map<string, { ts: number; definition: PersianWordDefinition | null }>();
+  const DEFINITION_CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+
+  app.get('/api/word-definition', async (req, res) => {
+    const rawWord = typeof req.query.word === 'string' ? req.query.word : '';
+    const word = validateDictionaryWord(rawWord);
+    if (!word) {
+      res.status(400).json({ error: 'کلمه فارسی معتبر وارد نشده است.' });
+      return;
+    }
+
+    const cached = definitionCache.get(word);
+    if (cached && Date.now() - cached.ts < DEFINITION_CACHE_TTL_MS) {
+      res.json({ found: Boolean(cached.definition), definition: cached.definition });
+      return;
+    }
+
+    const fetchWithTimeout = async (url: string) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        return await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Kalambaz/1.0 (https://kalambaz.ir)',
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let definition: PersianWordDefinition | null = null;
+    try {
+      const wiktUrl = `https://fa.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&titles=${encodeURIComponent(
+        word
+      )}&format=json`;
+      const wiktRes = await fetchWithTimeout(wiktUrl);
+      if (wiktRes.ok) {
+        const wiktJson = (await wiktRes.json()) as {
+          query?: { pages?: Record<string, { extract?: string }> };
+        };
+        const pages = wiktJson?.query?.pages || {};
+        const firstPage = Object.values(pages)[0];
+        if (firstPage?.extract) {
+          definition = parseWiktionaryExtract(firstPage.extract, word);
+        }
+      }
+    } catch {
+      // Fall through to Wikipedia summary fallback
+    }
+
+    if (!definition) {
+      try {
+        const wikiUrl = `https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+          word
+        )}`;
+        const wikiRes = await fetchWithTimeout(wikiUrl);
+        if (wikiRes.ok) {
+          const wikiJson = (await wikiRes.json()) as {
+            title?: string;
+            extract?: string;
+            type?: string;
+          };
+          definition = parseWikipediaSummary(wikiJson, word);
+        }
+      } catch {
+        // Leave definition null if both upstream sources fail
+      }
+    }
+
+    if (definitionCache.size > 500) {
+      definitionCache.clear();
+    }
+    definitionCache.set(word, { ts: Date.now(), definition });
+    res.json({ found: Boolean(definition), definition });
   });
 
   // Web Push: cron-triggered daily push dispatch (requires PUSH_CRON_SECRET header)
