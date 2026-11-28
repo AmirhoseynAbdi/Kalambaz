@@ -43,6 +43,7 @@ function ensureAdminTablesPhp(PDO $pdo, string $engine): void {
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 title VARCHAR(160) NOT NULL DEFAULT '',
                 body_text TEXT NOT NULL,
+                media_url VARCHAR(600) NOT NULL DEFAULT '',
                 include_link TINYINT(1) NOT NULL DEFAULT 1,
                 mode VARCHAR(24) NOT NULL DEFAULT 'draft',
                 targets_json TEXT NOT NULL,
@@ -54,6 +55,11 @@ function ensureAdminTablesPhp(PDO $pdo, string $engine): void {
                 INDEX idx_social_posts_status_sched (status, scheduled_for)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ");
+
+        $colCheck = $pdo->query("SHOW COLUMNS FROM social_posts LIKE 'media_url'")->fetch();
+        if (!$colCheck) {
+            $pdo->exec("ALTER TABLE social_posts ADD COLUMN media_url VARCHAR(600) NOT NULL DEFAULT '' AFTER body_text");
+        }
 
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS daily_word_overrides (
@@ -78,6 +84,7 @@ function ensureAdminTablesPhp(PDO $pdo, string $engine): void {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 title TEXT NOT NULL DEFAULT '',
                 body_text TEXT NOT NULL,
+                media_url TEXT NOT NULL DEFAULT '',
                 include_link INTEGER NOT NULL DEFAULT 1,
                 mode TEXT NOT NULL DEFAULT 'draft',
                 targets_json TEXT NOT NULL,
@@ -98,7 +105,153 @@ function ensureAdminTablesPhp(PDO $pdo, string $engine): void {
                 PRIMARY KEY (date_key, word_length)
             );
         ");
+
+        $cols = $pdo->query('PRAGMA table_info(social_posts)')->fetchAll();
+        $hasMediaUrl = false;
+        foreach ($cols as $col) {
+            if (($col['name'] ?? '') === 'media_url') {
+                $hasMediaUrl = true;
+                break;
+            }
+        }
+        if (!$hasMediaUrl) {
+            $pdo->exec("ALTER TABLE social_posts ADD COLUMN media_url TEXT NOT NULL DEFAULT ''");
+        }
     }
+}
+
+const KALAMBAZ_MAX_MEDIA_BYTES = 5242880; // 5 MB
+
+function getSocialMediaDirPhp(): string {
+    $dir = __DIR__ . '/uploads';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    $htaccessPath = $dir . '/.htaccess';
+    if (!file_exists($htaccessPath)) {
+        @file_put_contents($htaccessPath, "Deny from all\n");
+    }
+    return $dir;
+}
+
+function validateAndDecodeBase64ImagePhp($raw): array {
+    if (!is_string($raw) || trim($raw) === '') {
+        return ['valid' => false, 'error' => 'Image data is required.'];
+    }
+    $b64 = trim($raw);
+    if (preg_match('/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s', $b64, $m)) {
+        $b64 = $m[1];
+    }
+    $b64 = preg_replace('/\s+/', '', $b64);
+    if (!is_string($b64) || $b64 === '') {
+        return ['valid' => false, 'error' => 'Image data is empty.'];
+    }
+    $estimated = (int)floor((strlen($b64) * 3) / 4);
+    if ($estimated > KALAMBAZ_MAX_MEDIA_BYTES + 64) {
+        return ['valid' => false, 'error' => 'Image exceeds maximum allowed size of 5 MB.'];
+    }
+    $bin = base64_decode($b64, true);
+    if ($bin === false || strlen($bin) < 12) {
+        return ['valid' => false, 'error' => 'Invalid base64 image encoding.'];
+    }
+    if (strlen($bin) > KALAMBAZ_MAX_MEDIA_BYTES) {
+        return ['valid' => false, 'error' => 'Image exceeds maximum allowed size of 5 MB.'];
+    }
+
+    // Validate magic bytes (never trust filename or MIME header)
+    if (substr($bin, 0, 3) === "\xFF\xD8\xFF") {
+        return ['valid' => true, 'bytes' => $bin, 'ext' => 'jpg', 'mimeType' => 'image/jpeg'];
+    }
+    if (substr($bin, 0, 8) === "\x89PNG\r\n\x1A\n") {
+        return ['valid' => true, 'bytes' => $bin, 'ext' => 'png', 'mimeType' => 'image/png'];
+    }
+    if (substr($bin, 0, 4) === 'RIFF' && substr($bin, 8, 4) === 'WEBP') {
+        return ['valid' => true, 'bytes' => $bin, 'ext' => 'webp', 'mimeType' => 'image/webp'];
+    }
+
+    return ['valid' => false, 'error' => 'Unsupported image format. Only JPEG, PNG, and WebP are allowed.'];
+}
+
+function validateHttpsExternalUrlPhp($rawUrl, string $label = 'URL'): array {
+    if (!is_string($rawUrl)) {
+        return ['valid' => false, 'error' => "{$label} must be a string."];
+    }
+    $trimmed = trim($rawUrl);
+    if ($trimmed === '') {
+        return ['valid' => false, 'error' => "{$label} is required."];
+    }
+    if (strlen($trimmed) > 600) {
+        return ['valid' => false, 'error' => "{$label} is too long."];
+    }
+    $parsed = parse_url($trimmed);
+    if (!is_array($parsed) || strtolower((string)($parsed['scheme'] ?? '')) !== 'https' || empty($parsed['host'])) {
+        return ['valid' => false, 'error' => "{$label} must be a valid https:// URL."];
+    }
+    if (!empty($parsed['user']) || !empty($parsed['pass'])) {
+        return ['valid' => false, 'error' => "{$label} must not contain embedded credentials."];
+    }
+    $host = strtolower((string)$parsed['host']);
+    if (
+        $host === 'localhost'
+        || substr($host, -10) === '.localhost'
+        || substr($host, -6) === '.local'
+        || substr($host, -9) === '.internal'
+        || $host === '0.0.0.0'
+        || strpos($host, ':') !== false
+        || strpos($host, '.') === false
+    ) {
+        return ['valid' => false, 'error' => "{$label} must point to a public external domain."];
+    }
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return ['valid' => false, 'error' => "{$label} must point to a public external domain."];
+        }
+    }
+    return ['valid' => true, 'url' => $trimmed];
+}
+
+function validatePostMediaUrlPhp($raw): array {
+    if ($raw === null || $raw === '') {
+        return ['valid' => true, 'mediaUrl' => ''];
+    }
+    if (!is_string($raw)) {
+        return ['valid' => false, 'mediaUrl' => '', 'error' => 'Invalid media URL.'];
+    }
+    $trimmed = trim($raw);
+    if ($trimmed === '') {
+        return ['valid' => true, 'mediaUrl' => ''];
+    }
+    if (preg_match('#^/api/social/media/[a-f0-9]{32}\.(jpg|png|webp)$#', $trimmed)) {
+        return ['valid' => true, 'mediaUrl' => $trimmed];
+    }
+    $check = validateHttpsExternalUrlPhp($trimmed, 'Photo URL');
+    if (!$check['valid']) {
+        return ['valid' => false, 'mediaUrl' => '', 'error' => $check['error']];
+    }
+    return ['valid' => true, 'mediaUrl' => $check['url']];
+}
+
+function resolveAbsoluteMediaUrlPhp(string $mediaUrl, string $postUrl): ?string {
+    $clean = trim($mediaUrl);
+    if ($clean === '') return null;
+    if (preg_match('#^/api/social/media/[a-f0-9]{32}\.(jpg|png|webp)$#', $clean)) {
+        return rtrim($postUrl, '/') . $clean;
+    }
+    if (stripos($clean, 'https://') === 0) {
+        return $clean;
+    }
+    return null;
+}
+
+function escapeXmlPhp(string $value): string {
+    return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+}
+
+function guessMediaMimeFromUrlPhp(string $url): string {
+    $path = strtolower((string)(parse_url($url, PHP_URL_PATH) ?: $url));
+    if (substr($path, -4) === '.png') return 'image/png';
+    if (substr($path, -5) === '.webp') return 'image/webp';
+    return 'image/jpeg';
 }
 
 function getTehranNowPhp(): array {
@@ -163,8 +316,39 @@ function getSocialChannelEnvPhp(array $mergedConfig): array {
         'xApiSecret' => getSocialConfigValue($mergedConfig, 'X_API_SECRET', ''),
         'xAccessToken' => getSocialConfigValue($mergedConfig, 'X_ACCESS_TOKEN', ''),
         'xAccessTokenSecret' => getSocialConfigValue($mergedConfig, 'X_ACCESS_TOKEN_SECRET', ''),
+        'n8nWebhookUrl' => getSocialConfigValue($mergedConfig, 'N8N_WEBHOOK_URL', ''),
+        'n8nWebhookSecret' => getSocialConfigValue($mergedConfig, 'N8N_WEBHOOK_SECRET', ''),
         'postUrl' => $postUrl,
     ];
+}
+
+function getN8nWebhookConfigPhp(PDO $pdo, array $mergedConfig): array {
+    $envCfg = getSocialChannelEnvPhp($mergedConfig);
+    if ($envCfg['n8nWebhookUrl'] !== '') {
+        $check = validateHttpsExternalUrlPhp($envCfg['n8nWebhookUrl'], 'N8N_WEBHOOK_URL');
+        if ($check['valid']) {
+            return [
+                'webhookUrl' => $check['url'],
+                'webhookSecret' => $envCfg['n8nWebhookSecret'],
+                'fromEnv' => true,
+            ];
+        }
+    }
+    $raw = getAppSettingPhp($pdo, 'social_n8n_webhook');
+    if ($raw !== null) {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded) && !empty($decoded['webhookUrl'])) {
+            $check = validateHttpsExternalUrlPhp($decoded['webhookUrl'], 'n8n Webhook URL');
+            if ($check['valid']) {
+                return [
+                    'webhookUrl' => $check['url'],
+                    'webhookSecret' => is_string($decoded['webhookSecret'] ?? null) ? trim($decoded['webhookSecret']) : '',
+                    'fromEnv' => false,
+                ];
+            }
+        }
+    }
+    return ['webhookUrl' => '', 'webhookSecret' => '', 'fromEnv' => false];
 }
 
 function maskChatLabelPhp(string $chatId): ?string {
@@ -174,21 +358,120 @@ function maskChatLabelPhp(string $chatId): ?string {
     return substr($chatId, 0, 4) . '…' . substr($chatId, -3);
 }
 
-function getSocialChannelReadinessPhp(array $mergedConfig): array {
+function getSocialChannelReadinessPhp(PDO $pdo, array $mergedConfig): array {
     $cfg = getSocialChannelEnvPhp($mergedConfig);
     $tg1 = ($cfg['telegramBotToken'] !== '' && $cfg['telegramChatId1'] !== '');
     $tg2 = ($cfg['telegramBotToken'] !== '' && $cfg['telegramChatId2'] !== '' && $cfg['telegramChatId2'] !== $cfg['telegramChatId1']);
     $x = ($cfg['xApiKey'] !== '' && $cfg['xApiSecret'] !== '' && $cfg['xAccessToken'] !== '' && $cfg['xAccessTokenSecret'] !== '');
+    $n8nCfg = getN8nWebhookConfigPhp($pdo, $mergedConfig);
 
     $out = [
         'telegram1' => $tg1,
         'telegram2' => $tg2,
         'x' => $x,
+        'n8n' => ($n8nCfg['webhookUrl'] !== ''),
         'postUrl' => $cfg['postUrl'],
+        'rssUrl' => $cfg['postUrl'] . '/api/social/rss',
+        'hasN8nSecret' => ($n8nCfg['webhookSecret'] !== ''),
+        'hasEnvN8n' => $n8nCfg['fromEnv'],
     ];
     if ($tg1) $out['telegramChat1Label'] = maskChatLabelPhp($cfg['telegramChatId1']);
     if ($tg2) $out['telegramChat2Label'] = maskChatLabelPhp($cfg['telegramChatId2']);
+    if ($n8nCfg['webhookUrl'] !== '') $out['n8nWebhookUrl'] = $n8nCfg['webhookUrl'];
     return $out;
+}
+
+function sendN8nWebhookPhp(string $webhookUrl, string $webhookSecret, array $payload): void {
+    $check = validateHttpsExternalUrlPhp($webhookUrl, 'n8n Webhook URL');
+    if (!$check['valid']) {
+        throw new RuntimeException($check['error']);
+    }
+    $jsonBody = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($jsonBody === false) {
+        throw new RuntimeException('Failed to encode webhook payload.');
+    }
+    $headers = [
+        'Content-Type: application/json',
+        'User-Agent: Kalambaz-Social-Studio/1.0',
+    ];
+    if ($webhookSecret !== '') {
+        $headers[] = 'X-Kalambaz-Webhook-Secret: ' . $webhookSecret;
+        $headers[] = 'X-Kalambaz-Signature: sha256=' . hash_hmac('sha256', $jsonBody, $webhookSecret);
+    }
+
+    $ch = curl_init($check['url']);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => false,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 15,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_POSTFIELDS => $jsonBody,
+    ]);
+    $body = curl_exec($ch);
+    $curlErrNo = curl_errno($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($curlErrNo !== 0 || $body === false) {
+        throw new RuntimeException('n8n webhook request failed to connect or timed out.');
+    }
+    if ($status < 200 || $status >= 300) {
+        throw new RuntimeException('n8n webhook rejected the payload (HTTP ' . $status . ').');
+    }
+}
+
+function buildSocialRssXmlPhp(array $posts, string $postUrl): string {
+    $cleanPostUrl = rtrim($postUrl, '/');
+    $rssLink = $cleanPostUrl . '/api/social/rss';
+    $lastBuild = gmdate(DATE_RSS);
+
+    $itemsXml = [];
+    foreach ($posts as $post) {
+        $fullText = formatSocialTextWithLinkPhp($post['bodyText'], $post['includeLink'], $cleanPostUrl);
+        $rawTitle = trim((string)($post['title'] ?? ''));
+        if ($rawTitle === '') {
+            $oneLine = trim((string)preg_replace('/\s+/u', ' ', (string)$post['bodyText']));
+            $rawTitle = mb_substr($oneLine, 0, 80, 'UTF-8');
+        }
+        if ($rawTitle === '') {
+            $rawTitle = 'Kalambaz Post #' . (int)$post['id'];
+        }
+        $ts = strtotime((string)($post['updatedAt'] ?: $post['createdAt']));
+        $pubDate = $ts !== false ? gmdate(DATE_RSS, $ts) : $lastBuild;
+        $absMedia = resolveAbsoluteMediaUrlPhp((string)($post['mediaUrl'] ?? ''), $cleanPostUrl);
+        $mediaXml = '';
+        if ($absMedia !== null) {
+            $mime = guessMediaMimeFromUrlPhp($absMedia);
+            $escMedia = escapeXmlPhp($absMedia);
+            $escMime = escapeXmlPhp($mime);
+            $mediaXml = "\n      <enclosure url=\"{$escMedia}\" length=\"0\" type=\"{$escMime}\" />\n      <media:content url=\"{$escMedia}\" medium=\"image\" type=\"{$escMime}\" />";
+        }
+        $itemsXml[] = "    <item>\n"
+            . "      <title>" . escapeXmlPhp($rawTitle) . "</title>\n"
+            . "      <link>" . escapeXmlPhp($cleanPostUrl) . "</link>\n"
+            . "      <guid isPermaLink=\"false\">kalambaz-post-" . (int)$post['id'] . "</guid>\n"
+            . "      <pubDate>" . escapeXmlPhp($pubDate) . "</pubDate>\n"
+            . "      <description>" . escapeXmlPhp($fullText) . "</description>{$mediaXml}\n"
+            . "    </item>";
+    }
+
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        . "<rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n"
+        . "  <channel>\n"
+        . "    <title>کلمباز | Kalambaz Social Feed</title>\n"
+        . "    <link>" . escapeXmlPhp($cleanPostUrl) . "</link>\n"
+        . "    <description>پست‌های رسمی و روزانه بازی کلمباز</description>\n"
+        . "    <language>fa-IR</language>\n"
+        . "    <lastBuildDate>" . escapeXmlPhp($lastBuild) . "</lastBuildDate>\n"
+        . "    <atom:link href=\"" . escapeXmlPhp($rssLink) . "\" rel=\"self\" type=\"application/rss+xml\" />\n"
+        . implode("\n", $itemsXml) . "\n"
+        . "  </channel>\n"
+        . "</rss>\n";
 }
 
 function validateAnnouncementPhp(array $input): array {
@@ -287,7 +570,17 @@ function normalizeSocialTargetsPhp($raw): array {
         'telegram1' => !empty($arr['telegram1']),
         'telegram2' => !empty($arr['telegram2']),
         'x' => !empty($arr['x']),
+        'instagram' => !empty($arr['instagram']),
+        'tiktok' => !empty($arr['tiktok']),
     ];
+}
+
+function hasAnySocialTargetPhp(array $targets): bool {
+    return !empty($targets['telegram1'])
+        || !empty($targets['telegram2'])
+        || !empty($targets['x'])
+        || !empty($targets['instagram'])
+        || !empty($targets['tiktok']);
 }
 
 function normalizeScheduledForPhp($raw): ?string {
@@ -315,6 +608,7 @@ function mapSocialPostRowPhp(array $row): array {
         'id' => (int)$row['id'],
         'title' => (string)($row['title'] ?? ''),
         'bodyText' => (string)$row['body_text'],
+        'mediaUrl' => (string)($row['media_url'] ?? ''),
         'includeLink' => !empty($row['include_link']),
         'mode' => $mode,
         'targets' => $targets,
@@ -347,9 +641,10 @@ function dispatchSocialPostByIdPhp(PDO $pdo, array $mergedConfig, int $postId, b
     if (!empty($post['targets']['telegram1'])) $channels[] = 'telegram-1';
     if (!empty($post['targets']['telegram2'])) $channels[] = 'telegram-2';
     if (!empty($post['targets']['x'])) $channels[] = 'x';
+    if (!empty($post['targets']['instagram']) || !empty($post['targets']['tiktok'])) $channels[] = 'n8n';
 
     if (count($channels) === 0) {
-        throw new RuntimeException('Select at least one target channel (Telegram or X) before publishing.');
+        throw new RuntimeException('Select at least one target channel (Telegram, X, Instagram, or TikTok) before publishing.');
     }
 
     $prevByChannel = [];
@@ -358,6 +653,28 @@ function dispatchSocialPostByIdPhp(PDO $pdo, array $mergedConfig, int $postId, b
             $prevByChannel[$d['channel']] = $d;
         }
     }
+
+    $mediaUrl = trim((string)($post['mediaUrl'] ?? ''));
+    $sendTelegram = function (string $chatId) use ($cfg, $finalText, $mediaUrl): void {
+        if ($mediaUrl !== '') {
+            if (preg_match('#^/api/social/media/([a-f0-9]{32}\.(jpg|png|webp))$#', $mediaUrl, $m)) {
+                $localPath = getSocialMediaDirPhp() . '/' . $m[1];
+                $mimeMap = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+                $mime = $mimeMap[$m[2]] ?? 'image/jpeg';
+                if (is_file($localPath) && is_readable($localPath)) {
+                    publishTelegramPhotoPhp($cfg['telegramBotToken'], $chatId, $finalText, $localPath, true, $mime);
+                    return;
+                }
+                publishTelegramPhotoPhp($cfg['telegramBotToken'], $chatId, $finalText, rtrim($cfg['postUrl'], '/') . $mediaUrl, false);
+                return;
+            }
+            if (stripos($mediaUrl, 'https://') === 0) {
+                publishTelegramPhotoPhp($cfg['telegramBotToken'], $chatId, $finalText, $mediaUrl, false);
+                return;
+            }
+        }
+        publishTelegramPostPhp($cfg['telegramBotToken'], $chatId, $finalText);
+    };
 
     $nextDeliveries = [];
     foreach ($channels as $channel) {
@@ -373,12 +690,12 @@ function dispatchSocialPostByIdPhp(PDO $pdo, array $mergedConfig, int $postId, b
                 if ($cfg['telegramBotToken'] === '' || $cfg['telegramChatId1'] === '') {
                     throw new RuntimeException('Telegram Chat 1 credentials are not configured in api/social-config.php.');
                 }
-                publishTelegramPostPhp($cfg['telegramBotToken'], $cfg['telegramChatId1'], $finalText);
+                $sendTelegram($cfg['telegramChatId1']);
             } elseif ($channel === 'telegram-2') {
                 if ($cfg['telegramBotToken'] === '' || $cfg['telegramChatId2'] === '') {
                     throw new RuntimeException('Telegram Chat 2 credentials are not configured in api/social-config.php.');
                 }
-                publishTelegramPostPhp($cfg['telegramBotToken'], $cfg['telegramChatId2'], $finalText);
+                $sendTelegram($cfg['telegramChatId2']);
             } elseif ($channel === 'x') {
                 if ($cfg['xApiKey'] === '' || $cfg['xApiSecret'] === '' || $cfg['xAccessToken'] === '' || $cfg['xAccessTokenSecret'] === '') {
                     throw new RuntimeException('X (Twitter) API credentials are not configured in api/social-config.php.');
@@ -387,6 +704,26 @@ function dispatchSocialPostByIdPhp(PDO $pdo, array $mergedConfig, int $postId, b
                     throw new RuntimeException('Post text exceeds X 280-character limit.');
                 }
                 publishXPostPhp($cfg, $finalText);
+            } elseif ($channel === 'n8n') {
+                $n8nCfg = getN8nWebhookConfigPhp($pdo, $mergedConfig);
+                if ($n8nCfg['webhookUrl'] === '') {
+                    throw new RuntimeException('n8n Webhook URL is not configured yet. Add it in RSS & n8n Automation Setup.');
+                }
+                $platforms = [];
+                if (!empty($post['targets']['instagram'])) $platforms[] = 'instagram';
+                if (!empty($post['targets']['tiktok'])) $platforms[] = 'tiktok';
+                $payload = [
+                    'event' => 'social_post.publish',
+                    'postId' => $post['id'],
+                    'title' => $post['title'],
+                    'text' => $finalText,
+                    'bodyText' => $post['bodyText'],
+                    'postUrl' => $cfg['postUrl'],
+                    'mediaUrl' => resolveAbsoluteMediaUrlPhp($mediaUrl, $cfg['postUrl']),
+                    'platforms' => $platforms,
+                    'publishedAt' => $at,
+                ];
+                sendN8nWebhookPhp($n8nCfg['webhookUrl'], $n8nCfg['webhookSecret'], $payload);
             }
             $nextDeliveries[] = ['channel' => $channel, 'status' => 'sent', 'at' => $at];
         } catch (Throwable $e) {
@@ -532,6 +869,35 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             'wordOverrides' => count($overrides) > 0 ? $overrides : new stdClass(),
             'announcement' => getAnnouncementPhp($pdo),
         ]);
+    }
+
+    // Public GET /api/social/media/:filename
+    if (preg_match('#^social/media/([a-f0-9]{32}\.(jpg|png|webp))$#', $route, $m) && $method === 'GET') {
+        $filename = $m[1];
+        $ext = $m[2];
+        $filePath = getSocialMediaDirPhp() . '/' . $filename;
+        if (!is_file($filePath) || !is_readable($filePath)) {
+            sendJson(404, ['error' => 'Media not found.']);
+        }
+        $mimeMap = ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+        header('Content-Type: ' . ($mimeMap[$ext] ?? 'application/octet-stream'), true);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: public, max-age=31536000, immutable');
+        header('Content-Length: ' . (string)filesize($filePath));
+        readfile($filePath);
+        exit;
+    }
+
+    // Public GET /api/social/rss
+    if ($route === 'social/rss' && $method === 'GET') {
+        $mergedConfig = loadMergedAdminConfigPhp();
+        $cfg = getSocialChannelEnvPhp($mergedConfig);
+        $rows = $pdo->query("SELECT * FROM social_posts WHERE status IN ('sent', 'partial') ORDER BY id DESC LIMIT 30")->fetchAll();
+        $posts = array_map('mapSocialPostRowPhp', $rows);
+        header('Content-Type: application/rss+xml; charset=utf-8', true);
+        header('Cache-Control: public, max-age=300');
+        echo buildSocialRssXmlPhp($posts, $cfg['postUrl']);
+        exit;
     }
 
     if (strpos($route, 'admin/') !== 0 && $route !== 'admin') {
@@ -706,7 +1072,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             ],
             'activitySeries' => array_values($seriesMap),
             'todayWords' => $todayWords,
-            'channels' => getSocialChannelReadinessPhp($mergedConfig),
+            'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig),
             'announcement' => getAnnouncementPhp($pdo),
         ]);
     }
@@ -841,13 +1207,96 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
         }
     }
 
+    // SOCIAL MEDIA UPLOAD & N8N WEBHOOK SETTINGS
+    if ($route === 'admin/social/upload' && $method === 'POST') {
+        $check = validateAndDecodeBase64ImagePhp($body['dataBase64'] ?? null);
+        if (!$check['valid']) {
+            sendJson(400, ['error' => $check['error']]);
+        }
+        $mediaDir = getSocialMediaDirPhp();
+        $filename = bin2hex(random_bytes(16)) . '.' . $check['ext'];
+        $targetPath = $mediaDir . '/' . $filename;
+        if (@file_put_contents($targetPath, $check['bytes']) === false) {
+            sendJson(500, ['error' => 'Failed to save uploaded photo on server.']);
+        }
+        $mediaUrl = '/api/social/media/' . $filename;
+        $cfg = getSocialChannelEnvPhp($mergedConfig);
+        sendJson(201, [
+            'ok' => true,
+            'mediaUrl' => $mediaUrl,
+            'publicUrl' => $cfg['postUrl'] . $mediaUrl,
+            'mimeType' => $check['mimeType'],
+            'sizeBytes' => strlen($check['bytes']),
+        ]);
+    }
+
+    if ($route === 'admin/social/webhook' && $method === 'PUT') {
+        $rawUrl = isset($body['webhookUrl']) && is_string($body['webhookUrl']) ? trim($body['webhookUrl']) : '';
+        $hasNewSecret = array_key_exists('webhookSecret', $body) && is_string($body['webhookSecret']);
+        $rawSecret = $hasNewSecret ? mb_substr(trim($body['webhookSecret']), 0, 200, 'UTF-8') : null;
+        $clearSecret = !empty($body['clearSecret']);
+
+        if ($rawUrl === '') {
+            setAppSettingPhp($pdo, $engine, 'social_n8n_webhook', json_encode(['webhookUrl' => '', 'webhookSecret' => ''], JSON_UNESCAPED_UNICODE));
+            sendJson(200, ['ok' => true, 'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig)]);
+        }
+
+        $check = validateHttpsExternalUrlPhp($rawUrl, 'n8n Webhook URL');
+        if (!$check['valid']) {
+            sendJson(400, ['error' => $check['error']]);
+        }
+
+        $existingSecret = '';
+        $prevRaw = getAppSettingPhp($pdo, 'social_n8n_webhook');
+        if ($prevRaw !== null) {
+            $prevDec = json_decode($prevRaw, true);
+            if (is_array($prevDec) && is_string($prevDec['webhookSecret'] ?? null)) {
+                $existingSecret = $prevDec['webhookSecret'];
+            }
+        }
+        $nextSecret = $clearSecret
+            ? ''
+            : (($rawSecret !== null && $rawSecret !== '') ? $rawSecret : $existingSecret);
+
+        setAppSettingPhp($pdo, $engine, 'social_n8n_webhook', json_encode([
+            'webhookUrl' => $check['url'],
+            'webhookSecret' => $nextSecret,
+        ], JSON_UNESCAPED_UNICODE));
+
+        sendJson(200, ['ok' => true, 'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig)]);
+    }
+
+    if ($route === 'admin/social/webhook/test' && $method === 'POST') {
+        $n8nCfg = getN8nWebhookConfigPhp($pdo, $mergedConfig);
+        if ($n8nCfg['webhookUrl'] === '') {
+            sendJson(400, ['error' => 'Configure and save an n8n Webhook URL first.']);
+        }
+        $cfg = getSocialChannelEnvPhp($mergedConfig);
+        try {
+            sendN8nWebhookPhp($n8nCfg['webhookUrl'], $n8nCfg['webhookSecret'], [
+                'event' => 'social_post.test',
+                'postId' => null,
+                'title' => 'Kalambaz n8n Test',
+                'text' => "تست اتصال کلمباز به n8n\n" . $cfg['postUrl'],
+                'bodyText' => 'تست اتصال کلمباز به n8n',
+                'postUrl' => $cfg['postUrl'],
+                'mediaUrl' => null,
+                'platforms' => ['instagram', 'tiktok'],
+                'publishedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+            ]);
+            sendJson(200, ['ok' => true]);
+        } catch (Throwable $e) {
+            sendJson(400, ['error' => $e->getMessage()]);
+        }
+    }
+
     // SOCIAL POSTS
     if ($route === 'admin/social/posts' && $method === 'GET') {
         $rows = $pdo->query('SELECT * FROM social_posts ORDER BY id DESC LIMIT 150')->fetchAll();
         $posts = array_map('mapSocialPostRowPhp', $rows);
         sendJson(200, [
             'posts' => $posts,
-            'channels' => getSocialChannelReadinessPhp($mergedConfig),
+            'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig),
         ]);
     }
 
@@ -856,6 +1305,10 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
         $bodyText = isset($body['bodyText']) && is_string($body['bodyText']) ? trim($body['bodyText']) : '';
         if ($bodyText === '' || mb_strlen($bodyText, 'UTF-8') > 2000) {
             sendJson(400, ['error' => 'Post text is required and must be under 2000 characters.']);
+        }
+        $mediaCheck = validatePostMediaUrlPhp($body['mediaUrl'] ?? '');
+        if (!$mediaCheck['valid']) {
+            sendJson(400, ['error' => $mediaCheck['error']]);
         }
         $includeLink = !array_key_exists('includeLink', $body) || !empty($body['includeLink']);
         $targets = normalizeSocialTargetsPhp($body['targets'] ?? []);
@@ -866,6 +1319,9 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
         $mode = 'draft';
         $status = 'draft';
         if ($publishNow) {
+            if (!hasAnySocialTargetPhp($targets)) {
+                sendJson(400, ['error' => 'Select at least one channel (Telegram, X, Instagram, or TikTok) before publishing.']);
+            }
             $mode = 'published';
             $status = 'draft';
         } elseif ($requestedMode === 'template') {
@@ -875,7 +1331,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             if ($scheduledFor === null) {
                 sendJson(400, ['error' => 'Valid scheduled date/time (YYYY-MM-DDTHH:mm) is required.']);
             }
-            if (!$targets['telegram1'] && !$targets['telegram2'] && !$targets['x']) {
+            if (!hasAnySocialTargetPhp($targets)) {
                 sendJson(400, ['error' => 'Select at least one channel to schedule this post.']);
             }
             $mode = 'scheduled';
@@ -884,12 +1340,13 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
 
         $nowIso = gmdate('Y-m-d\TH:i:s\Z');
         $ins = $pdo->prepare(
-            "INSERT INTO social_posts (title, body_text, include_link, mode, targets_json, scheduled_for, status, deliveries_json, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)"
+            "INSERT INTO social_posts (title, body_text, media_url, include_link, mode, targets_json, scheduled_for, status, deliveries_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)"
         );
         $ins->execute([
             $title,
             $bodyText,
+            $mediaCheck['mediaUrl'],
             $includeLink ? 1 : 0,
             $mode,
             json_encode($targets, JSON_UNESCAPED_UNICODE),
@@ -942,6 +1399,14 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             if ($bodyText === '' || mb_strlen($bodyText, 'UTF-8') > 2000) {
                 sendJson(400, ['error' => 'Post text must be between 1 and 2000 characters.']);
             }
+            $mediaUrl = $existing['mediaUrl'];
+            if (array_key_exists('mediaUrl', $body)) {
+                $mediaCheck = validatePostMediaUrlPhp($body['mediaUrl']);
+                if (!$mediaCheck['valid']) {
+                    sendJson(400, ['error' => $mediaCheck['error']]);
+                }
+                $mediaUrl = $mediaCheck['mediaUrl'];
+            }
             $includeLink = array_key_exists('includeLink', $body) ? !empty($body['includeLink']) : $existing['includeLink'];
             $targets = isset($body['targets']) ? normalizeSocialTargetsPhp($body['targets']) : $existing['targets'];
             $modeRaw = is_string($body['mode'] ?? null) ? $body['mode'] : $existing['mode'];
@@ -960,11 +1425,12 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
 
             $nowIso = gmdate('Y-m-d\TH:i:s\Z');
             $upd = $pdo->prepare(
-                'UPDATE social_posts SET title = ?, body_text = ?, include_link = ?, mode = ?, targets_json = ?, scheduled_for = ?, status = ?, updated_at = ? WHERE id = ?'
+                'UPDATE social_posts SET title = ?, body_text = ?, media_url = ?, include_link = ?, mode = ?, targets_json = ?, scheduled_for = ?, status = ?, updated_at = ? WHERE id = ?'
             );
             $upd->execute([
                 $title,
                 $bodyText,
+                $mediaUrl,
                 $includeLink ? 1 : 0,
                 $mode,
                 json_encode($targets, JSON_UNESCAPED_UNICODE),

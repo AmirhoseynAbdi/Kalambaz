@@ -329,6 +329,76 @@ function publishTelegramPostPhp(string $botToken, string $chatId, string $text):
     }
 }
 
+function publishTelegramPhotoPhp(
+    string $botToken,
+    string $chatId,
+    string $caption,
+    string $photoPathOrUrl,
+    bool $isLocalFile = false,
+    string $mimeType = 'image/jpeg'
+): void {
+    $url = 'https://api.telegram.org/bot' . $botToken . '/sendPhoto';
+    $safeCaption = mb_strlen($caption, 'UTF-8') > 1024
+        ? mb_substr($caption, 0, 1021, 'UTF-8') . '...'
+        : $caption;
+
+    if ($isLocalFile) {
+        if (!is_file($photoPathOrUrl) || !is_readable($photoPathOrUrl)) {
+            throw new RuntimeException('Attached photo file could not be read on server.');
+        }
+        $ch = curl_init($url);
+        $fields = [
+            'chat_id' => $chatId,
+            'caption' => $safeCaption,
+            'photo' => new CURLFile($photoPathOrUrl, $mimeType, basename($photoPathOrUrl)),
+        ];
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 25,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_POSTFIELDS => $fields,
+        ]);
+        $body = curl_exec($ch);
+        $curlErrNo = curl_errno($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($curlErrNo !== 0 || $body === false) {
+            throw new RuntimeException('Telegram photo request did not return a confirmed response.');
+        }
+        $decoded = json_decode((string)$body, true);
+        if ($status < 200 || $status >= 300 || !is_array($decoded) || ($decoded['ok'] ?? false) !== true) {
+            throw new RuntimeException('Telegram rejected the photo post (HTTP ' . $status . ').');
+        }
+        return;
+    }
+
+    $res = socialHttpPostJson(
+        $url,
+        [],
+        [
+            'chat_id' => $chatId,
+            'photo' => $photoPathOrUrl,
+            'caption' => $safeCaption,
+        ],
+        20
+    );
+
+    if ($res['networkError']) {
+        throw new RuntimeException('Telegram photo request did not return a confirmed response.');
+    }
+
+    $decoded = json_decode($res['body'], true);
+    if (!$res['ok'] || !is_array($decoded) || ($decoded['ok'] ?? false) !== true) {
+        throw new RuntimeException('Telegram rejected the photo post (HTTP ' . $res['status'] . ').');
+    }
+}
+
 function publishXPostPhp(array $xConfig, string $text): void {
     $authHeader = buildXOAuth1HeaderPhp($xConfig, KALAMBAZ_X_POSTS_URL);
     $res = socialHttpPostJson(
