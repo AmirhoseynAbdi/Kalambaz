@@ -25,7 +25,12 @@ export interface SocialChannelReadiness {
   telegram1: boolean;
   telegram2: boolean;
   x: boolean;
+  n8n: boolean;
   postUrl: string;
+  rssUrl: string;
+  n8nWebhookUrl?: string;
+  hasN8nSecret?: boolean;
+  hasEnvN8n?: boolean;
   telegramChat1Label?: string;
   telegramChat2Label?: string;
 }
@@ -73,10 +78,12 @@ export interface SocialPostTargets {
   telegram1: boolean;
   telegram2: boolean;
   x: boolean;
+  instagram?: boolean;
+  tiktok?: boolean;
 }
 
 export interface SocialPostDeliveryItem {
-  channel: 'telegram-1' | 'telegram-2' | 'x';
+  channel: 'telegram-1' | 'telegram-2' | 'x' | 'n8n';
   status: 'sent' | 'failed';
   error?: string;
   at: string;
@@ -86,6 +93,7 @@ export interface AdminSocialPost {
   id: number;
   title: string;
   bodyText: string;
+  mediaUrl: string;
   includeLink: boolean;
   mode: 'draft' | 'template' | 'scheduled' | 'published';
   targets: SocialPostTargets;
@@ -274,6 +282,7 @@ export const adminApi = {
     payload: {
       title?: string;
       bodyText: string;
+      mediaUrl?: string;
       includeLink: boolean;
       mode: 'draft' | 'template' | 'scheduled' | 'published';
       targets: SocialPostTargets;
@@ -293,6 +302,7 @@ export const adminApi = {
     payload: {
       title?: string;
       bodyText?: string;
+      mediaUrl?: string;
       includeLink?: boolean;
       mode?: 'draft' | 'template' | 'scheduled' | 'published';
       targets?: SocialPostTargets;
@@ -320,6 +330,36 @@ export const adminApi = {
         body: { retryFailedOnly },
       }
     ),
+
+  uploadSocialMedia: (
+    token: string,
+    payload: { dataBase64: string; mimeType?: string }
+  ) =>
+    requestAdmin<{ ok: boolean; mediaUrl: string; publicUrl: string; sizeBytes: number }>(
+      '/api/admin/social/upload',
+      {
+        method: 'POST',
+        token,
+        body: payload,
+      }
+    ),
+
+  updateWebhookSettings: (
+    token: string,
+    payload: { webhookUrl: string; webhookSecret?: string }
+  ) =>
+    requestAdmin<{ ok: boolean; channels: SocialChannelReadiness }>('/api/admin/social/webhook', {
+      method: 'PUT',
+      token,
+      body: payload,
+    }),
+
+  testWebhook: (token: string) =>
+    requestAdmin<{ ok: boolean; status: number }>('/api/admin/social/webhook/test', {
+      method: 'POST',
+      token,
+      body: {},
+    }),
 
   getDailyWords: (token: string, days = 21) =>
     requestAdmin<{ todayTehran: string; rows: DailyWordRow[] }>(

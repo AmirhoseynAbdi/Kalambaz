@@ -127,6 +127,32 @@ export interface AdminStrings {
   statusFailed: string;
   statusScheduled: string;
   statusDraft: string;
+  // Social Photo, X Intent, RSS & n8n
+  attachPhoto: string;
+  uploadingPhoto: string;
+  removePhoto: string;
+  photoUrlPlaceholder: string;
+  photoAttachedHint: string;
+  openInX: string;
+  copyPhoto: string;
+  copyText: string;
+  xFreeHint: string;
+  xPaidApiLabel: string;
+  instagramViaN8n: string;
+  tiktokViaN8n: string;
+  rssN8nTitle: string;
+  rssN8nSubtitle: string;
+  rssFeedUrlLabel: string;
+  copyUrl: string;
+  openFeed: string;
+  n8nWebhookUrlLabel: string;
+  n8nWebhookPlaceholder: string;
+  n8nSecretLabel: string;
+  n8nSecretPlaceholder: string;
+  saveWebhook: string;
+  testWebhook: string;
+  n8nEnvOverrideNote: string;
+  n8nPayloadHint: string;
   // Daily Words
   dailyWordsTitle: string;
   dailyWordsSubtitle: string;
@@ -260,7 +286,7 @@ export const ADMIN_I18N: Record<AdminLang, AdminStrings> = {
     dangerZone: 'منطقه حساس',
     deleteUserWarn: 'حذف کامل حساب کاربری و تمام آمار آن غیرقابل بازگشت است.',
     socialTitle: 'استودیو انتشار در شبکه‌های اجتماعی',
-    socialSubtitle: 'پست‌های خودتان را بنویسید، زمان‌بندی کنید و مستقیم در تلگرام و X منتشر کنید (بدون نیاز به کلید Gemini).',
+    socialSubtitle: 'پست متنی یا تصویری بنویسید و در تلگرام، X (رایگان)، اینستاگرام و تیک‌تاک (از طریق RSS و n8n) منتشر کنید.',
     postTitlePlaceholder: 'عنوان داخلی پست (اختیاری، مثلاً: چالش جمعه)',
     postBodyPlaceholder: 'متن پست را اینجا بنویسید...',
     includeLinkLabel: 'افزودن خودکار لینک بازی به انتهای پست',
@@ -289,6 +315,31 @@ export const ADMIN_I18N: Record<AdminLang, AdminStrings> = {
     statusFailed: 'ناموفق',
     statusScheduled: 'زمان‌بندی‌شده',
     statusDraft: 'پیش‌نویس',
+    attachPhoto: 'افزودن عکس',
+    uploadingPhoto: 'در حال آپلود...',
+    removePhoto: 'حذف عکس',
+    photoUrlPlaceholder: 'یا لینک مستقیم عکس (https://...) را وارد کنید',
+    photoAttachedHint: 'عکس به تلگرام، فید RSS و n8n ارسال می‌شود و با یک کلیک برای X کپی می‌شود.',
+    openInX: 'ارسال رایگان در X',
+    copyPhoto: 'کپی عکس',
+    copyText: 'کپی متن',
+    xFreeHint: 'برای ارسال رایگان در X: «ارسال رایگان در X» را بزنید (و در صورت داشتن عکس، «کپی عکس» را زده و در X جای‌گذاری کنید).',
+    xPaidApiLabel: 'X API (نیاز به پلن پولی)',
+    instagramViaN8n: 'Instagram (n8n)',
+    tiktokViaN8n: 'TikTok (n8n)',
+    rssN8nTitle: 'اتوماسیون اینستاگرام و تیک‌تاک (فید RSS و n8n)',
+    rssN8nSubtitle: 'از فید عمومی RSS برای ابزارهای زمان‌بندی یا از وب‌هوک n8n برای انتشار خودکار در اینستاگرام و تیک‌تاک استفاده کنید.',
+    rssFeedUrlLabel: 'آدرس عمومی فید RSS (دارای متن و عکس)',
+    copyUrl: 'کپی لینک',
+    openFeed: 'مشاهده RSS',
+    n8nWebhookUrlLabel: 'آدرس Webhook در n8n (فقط https://)',
+    n8nWebhookPlaceholder: 'https://your-n8n.example.com/webhook/kalambaz-social',
+    n8nSecretLabel: 'کلید امنیتی وب‌هوک (اختیاری)',
+    n8nSecretPlaceholder: 'در هدر X-Kalambaz-Webhook-Secret ارسال می‌شود',
+    saveWebhook: 'ذخیره تنظیمات n8n',
+    testWebhook: 'ارسال تست به n8n',
+    n8nEnvOverrideNote: 'توجه: N8N_WEBHOOK_URL در فایل تنظیمات سرور ثبت شده و اولویت دارد.',
+    n8nPayloadHint: 'فیلدهای ارسالی به n8n: text، mediaUrl، platforms (instagram/tiktok)، postUrl، title',
     dailyWordsTitle: 'مدیریت کلمات روزانه',
     dailyWordsSubtitle: 'برنامه ۲۱ روزه کلمات ۴، ۵ و ۶ حرفی را ببینید و در صورت نیاز کلمه سفارشی جایگزین کنید.',
     colDate: 'تاریخ (تهران)',
@@ -416,7 +467,7 @@ export const ADMIN_I18N: Record<AdminLang, AdminStrings> = {
     dangerZone: 'Danger Zone',
     deleteUserWarn: 'Permanently deletes this user account and all associated stats.',
     socialTitle: 'Social Post Studio',
-    socialSubtitle: 'Write your own posts, schedule them for Tehran time, and publish to Telegram & X (no Gemini key required).',
+    socialSubtitle: 'Create text or photo posts and publish to Telegram, X (1-click free), Instagram & TikTok (via RSS & n8n).',
     postTitlePlaceholder: 'Internal post title (optional, e.g. Weekend Challenge)',
     postBodyPlaceholder: 'Write your Persian or English post here...',
     includeLinkLabel: 'Auto-append game URL to post',
@@ -445,6 +496,31 @@ export const ADMIN_I18N: Record<AdminLang, AdminStrings> = {
     statusFailed: 'Failed',
     statusScheduled: 'Scheduled',
     statusDraft: 'Draft',
+    attachPhoto: 'Attach Photo',
+    uploadingPhoto: 'Uploading...',
+    removePhoto: 'Remove',
+    photoUrlPlaceholder: 'Or paste a direct https:// photo URL',
+    photoAttachedHint: 'Attached photos are sent directly to Telegram, RSS feed, and n8n—and can be copied in 1 click for X.',
+    openInX: 'Open in X (Free)',
+    copyPhoto: 'Copy Photo',
+    copyText: 'Copy Text',
+    xFreeHint: 'Free X workflow: click "Open in X" (and if you attached a photo, click "Copy Photo" then paste into X).',
+    xPaidApiLabel: 'X API (Paid Tier)',
+    instagramViaN8n: 'Instagram (n8n)',
+    tiktokViaN8n: 'TikTok (n8n)',
+    rssN8nTitle: 'Instagram & TikTok Automation (RSS Feed & n8n)',
+    rssN8nSubtitle: 'Connect the public RSS feed to schedulers or point an n8n Webhook to auto-publish to Instagram & TikTok.',
+    rssFeedUrlLabel: 'Public RSS 2.0 Feed URL (Text + Photos)',
+    copyUrl: 'Copy URL',
+    openFeed: 'Open RSS',
+    n8nWebhookUrlLabel: 'n8n Webhook URL (https:// only)',
+    n8nWebhookPlaceholder: 'https://your-n8n.example.com/webhook/kalambaz-social',
+    n8nSecretLabel: 'Webhook Secret (Optional)',
+    n8nSecretPlaceholder: 'Sent in X-Kalambaz-Webhook-Secret & HMAC signature',
+    saveWebhook: 'Save n8n Settings',
+    testWebhook: 'Send Test to n8n',
+    n8nEnvOverrideNote: 'Note: N8N_WEBHOOK_URL is configured on the server and takes precedence.',
+    n8nPayloadHint: 'JSON payload fields: text, mediaUrl, platforms (instagram/tiktok), postUrl, title',
     dailyWordsTitle: 'Daily Word Schedule & Overrides',
     dailyWordsSubtitle: 'Inspect the rolling 21-day schedule for 4, 5, and 6-letter puzzles and set custom overrides.',
     colDate: 'Date (Tehran)',

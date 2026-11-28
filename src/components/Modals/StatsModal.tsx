@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Flame,
@@ -6,6 +6,9 @@ import {
   Clock,
   Sparkles,
   Lightbulb,
+  Instagram,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import { PlayerStats, WordEntry, EvaluationResult, GameStatus, DailyGameState } from '../../types';
 import { calculateGuessPoints, HINT_COST } from '../../game/wordleLogic';
@@ -14,6 +17,7 @@ import { KALAMBAZ_SOCIALS, TelegramIcon, XSocialIcon } from '../SocialIcons';
 import { ReferralCard } from '../ReferralCard';
 import { StreakCalendar } from '../StreakCalendar';
 import { getStreakTier, getStreakTierLabelFa } from '../../utils/streakCalendar';
+import { renderInstagramStoryBlob } from '../../utils/instagramShareCard';
 
 interface StatsModalProps {
   isOpen: boolean;
@@ -25,6 +29,7 @@ interface StatsModalProps {
   evaluations: EvaluationResult[][];
   wordLength: 4 | 5 | 6;
   hardMode: boolean;
+  highContrast?: boolean;
   darkMode?: boolean;
   isLoggedIn?: boolean;
   username?: string;
@@ -43,6 +48,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   evaluations,
   wordLength,
   hardMode,
+  highContrast = false,
   darkMode = true,
   isLoggedIn = false,
   username,
@@ -52,6 +58,26 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [timeLeft, setTimeLeft] = useState('');
+  const [igBusy, setIgBusy] = useState(false);
+  const [igPreview, setIgPreview] = useState<{
+    dataUrl: string;
+    blob: Blob;
+    filename: string;
+  } | null>(null);
+  const igPreviewRef = useRef<HTMLDivElement | null>(null);
+
+  // Reset Instagram preview when modal closes or puzzle changes
+  useEffect(() => {
+    if (!isOpen) {
+      setIgPreview(null);
+    }
+  }, [isOpen, wordLength, evaluations.length]);
+
+  useEffect(() => {
+    if (igPreview) {
+      igPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [igPreview]);
 
   // Calculate countdown to midnight
   useEffect(() => {
@@ -115,6 +141,74 @@ export const StatsModal: React.FC<StatsModalProps> = ({
         setTimeout(() => setCopied(false), 2500);
       });
     }
+  };
+
+  const triggerPngDownload = (dataUrl: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleOpenInstagramShare = async () => {
+    if (igBusy) return;
+    setIgBusy(true);
+    try {
+      const currentDateKey = gameStates?.[wordLength]?.dateKey;
+      const result = await renderInstagramStoryBlob({
+        evaluations,
+        wordLength,
+        gameStatus,
+        hardMode,
+        highContrast,
+        currentStreak: stats.currentStreak,
+        points: totalPoints,
+        dateKey: currentDateKey,
+      });
+      setIgPreview({
+        dataUrl: result.dataUrl,
+        blob: result.blob,
+        filename: result.filename,
+      });
+    } catch {
+      onNotify?.('ساخت تصویر نتیجه با خطا مواجه شد.');
+    } finally {
+      setIgBusy(false);
+    }
+  };
+
+  const handleNativeInstagramShare = async () => {
+    if (!igPreview) return;
+    try {
+      const file = new File([igPreview.blob], igPreview.filename, {
+        type: 'image/png',
+      });
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files?: File[] }) => boolean;
+      };
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({
+          files: [file],
+          title: 'نتیجه کلمباز امروز',
+          text: 'کلمه امروز کلمباز رو بدون لو دادن حروف ببین! 🥦 @kalambaz_ir',
+        });
+        return;
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+    }
+
+    // Fallback: download PNG directly so user can upload it to Instagram Stories
+    triggerPngDownload(igPreview.dataUrl, igPreview.filename);
+    onNotify?.('تصویر بدون حروف ذخیره شد! حالا در استوری اینستاگرام منتشرش کن 📸');
+  };
+
+  const handleDownloadInstagramPng = () => {
+    if (!igPreview) return;
+    triggerPngDownload(igPreview.dataUrl, igPreview.filename);
+    onNotify?.('تصویر نتیجه کلمباز با موفقیت دانلود شد 📸');
   };
 
   return (
@@ -254,6 +348,96 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                     <span>+{wonPointsThisGame.toLocaleString('fa-IR')} بذر جایزه!</span>
                   </span>
                 )}
+              </div>
+
+              {/* Quick Share Actions directly under completed puzzle */}
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenInstagramShare}
+                  disabled={igBusy}
+                  aria-label="ساخت تصویر نتیجه بدون حروف برای اینستاگرام"
+                  className="px-3 py-2 rounded-xl text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-sm bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 disabled:opacity-60"
+                >
+                  {igBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Instagram className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>تصویر اینستاگرام</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className={`px-3 py-2 rounded-xl text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm ${
+                    darkMode
+                      ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                      : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                  }`}
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{copied ? 'کپی شد! 🎉' : 'کپی نتیجه متنی'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Spoiler-Free Instagram Story Picture Preview */}
+          {igPreview && (
+            <div
+              ref={igPreviewRef}
+              className={`mb-4 p-3.5 rounded-2xl ${
+                darkMode ? 'bg-[#171126]' : 'bg-[#f5f3ff]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                  <Instagram className="w-4 h-4 text-[#f472b6] shrink-0" />
+                  <span>تصویر بدون حروف (آماده استوری اینستاگرام)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIgPreview(null)}
+                  aria-label="بستن پیش‌نمایش تصویر اینستاگرام"
+                  className={`p-1 rounded-lg transition-colors ${
+                    darkMode
+                      ? 'hover:bg-white/10 text-[#c4b5fd]'
+                      : 'hover:bg-black/5 text-[#581c87]'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex justify-center mb-3">
+                <img
+                  src={igPreview.dataUrl}
+                  alt="پیش‌نمایش تصویر نتیجه اینستاگرام کلمباز"
+                  className="max-h-[320px] w-auto rounded-2xl shadow-lg shadow-black/40"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleNativeInstagramShare}
+                  className="py-2.5 px-3 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 shadow-sm"
+                >
+                  <Instagram className="w-4 h-4 shrink-0" />
+                  <span>ارسال به اینستاگرام</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadInstagramPng}
+                  className={`py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors ${
+                    darkMode
+                      ? 'bg-[#2e224b] hover:bg-[#3c2d62] text-white'
+                      : 'bg-[#15803d] hover:bg-[#166534] text-white'
+                  }`}
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>دانلود تصویر (PNG)</span>
+                </button>
               </div>
             </div>
           )}
@@ -533,17 +717,29 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             </div>
 
             {gameStatus !== 'playing' && (
-              <button
-                onClick={handleShare}
-                className={`w-full sm:w-auto px-4 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm ${
-                  darkMode
-                    ? 'bg-[#16a34a] hover:bg-[#15803d]'
-                    : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
-                }`}
-              >
-                <Share2 className="w-4 h-4" />
-                <span>{copied ? 'کپی شد! 🎉' : 'اشتراک‌گذاری نتیجه'}</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={handleOpenInstagramShare}
+                  disabled={igBusy}
+                  className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-sm bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 disabled:opacity-60"
+                >
+                  <Instagram className="w-4 h-4 shrink-0" />
+                  <span>استوری اینستاگرام</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className={`flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm ${
+                    darkMode
+                      ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                      : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                  }`}
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  <span>{copied ? 'کپی شد! 🎉' : 'اشتراک‌گذاری نتیجه'}</span>
+                </button>
+              </div>
             )}
           </div>
         </div>

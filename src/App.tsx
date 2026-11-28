@@ -66,6 +66,7 @@ import {
 
 import { Header } from './components/Header';
 import { GameBoard } from './components/GameBoard';
+import { LeftHintRail, RightLengthRail } from './components/BoardSideControls';
 import { PersianKeyboard } from './components/PersianKeyboard';
 import { AdBanner } from './components/AdBanner';
 import { DesktopSponsorPanel } from './components/DesktopSponsorPanel';
@@ -940,7 +941,7 @@ export default function App() {
   return (
     <div
       dir="rtl"
-      className={`relative h-[100dvh] min-h-[540px] lg:min-h-screen lg:h-auto overflow-hidden lg:overflow-visible flex flex-col justify-between transition-colors duration-200 ${
+      className={`relative h-[100dvh] min-h-[540px] mobile-landscape:min-h-0 lg:min-h-screen lg:h-auto overflow-hidden lg:overflow-visible flex flex-col justify-between transition-colors duration-200 ${
         settings.darkMode
           ? 'bg-[#140e21] text-[#f5f3ff]'
           : 'bg-[#eefaf2] text-[#14532d]'
@@ -961,18 +962,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Header with Cabbage logo, tabs, streak, points, hint, and actions */}
+      {/* Header with Cabbage logo, streak, and utility actions */}
       <Header
-        currentLength={currentLength}
-        onSelectLength={(len) => {
-          setCurrentLength(len);
-          setCurrentGuess('');
-        }}
         streak={stats.currentStreak}
-        points={stats.points || 0}
-        hintCost={HINT_COST}
-        canUseHint={canUseHint}
-        onUseHint={handleUseHint}
         username={currentAccount?.username}
         onOpenHelp={() => {
           setHelpInitialSlide(0);
@@ -987,12 +979,21 @@ export default function App() {
         onOpenContact={() => setIsContactOpen(true)}
         darkMode={settings.darkMode}
         hardMode={settings.hardMode}
-        gameStates={gameStates}
       />
 
-      {/* Main Container: Centered Word Panel Flanked by 2 Ad Banners on Each Side on Desktop */}
-      <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 lg:px-6 flex-1 flex flex-col justify-between min-h-0 overflow-hidden">
-        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[1fr_minmax(0,36rem)_1fr] items-center gap-1 sm:gap-3 xl:gap-6 w-full min-h-0 py-0.5 sm:py-1">
+      {/* Main Container: Stretched Mobile Ad Strip + Centered Word Panel with Left/Right Rotated Rails */}
+      <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 lg:px-6 mobile-landscape:px-2 flex-1 flex flex-col justify-between min-h-0 overflow-hidden">
+        {/* Stretched Full-Width Top Ad Banner on Mobile Portrait & Tablet (< lg, hidden in mobile-landscape where it sits beside the board) */}
+        <div className="lg:hidden mobile-landscape:hidden w-full shrink-0">
+          <AdBanner
+            position="top"
+            darkMode={settings.darkMode}
+            onNotify={showToast}
+            onOpenContact={() => setIsContactOpen(true)}
+          />
+        </div>
+
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[1fr_minmax(0,36rem)_1fr] items-center gap-1 sm:gap-3 xl:gap-6 mobile-landscape:gap-0 w-full min-h-0 py-0.5 sm:py-1 mobile-landscape:py-0.5">
           {/* Desktop Right Ad Panel (2 stacked banners) */}
           <DesktopSponsorPanel
             side="right"
@@ -1003,12 +1004,12 @@ export default function App() {
             onNotify={showToast}
           />
 
-          {/* Center Column: Game Board & Persian Keyboard */}
-          <main className="flex-1 flex flex-col items-center justify-between w-full max-w-xl mx-auto h-full min-h-0">
+          {/* Center Column: Vertical Stack on Portrait/Desktop, Side-by-Side Split on Mobile Landscape */}
+          <main className="flex-1 flex flex-col items-center justify-between lg:justify-center lg:gap-5 mobile-landscape:grid mobile-landscape:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] mobile-landscape:items-center mobile-landscape:gap-2.5 mobile-landscape:max-w-none w-full max-w-xl mx-auto h-full min-h-0">
             {/* Live Admin Announcement Banner */}
             {siteAnnouncement?.enabled && siteAnnouncement.message && !announcementDismissed && (
               <div
-                className={`w-full shrink-0 mb-1 px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-bold ${
+                className={`w-full shrink-0 mb-1 mobile-landscape:col-span-2 mobile-landscape:mb-0 px-3 py-2 mobile-landscape:py-1 rounded-xl flex items-center justify-between gap-2 text-xs font-bold ${
                   siteAnnouncement.tone === 'purple'
                     ? settings.darkMode
                       ? 'bg-purple-500/20 text-purple-200'
@@ -1054,34 +1055,56 @@ export default function App() {
               </div>
             )}
 
-            {/* Mobile Compact Top Ad Strip (only on < lg) */}
-            <div className="lg:hidden w-full shrink-0">
-              <AdBanner
-                position="top"
+            {/* Game Board flanked by Left Hint Rail (-90° CCW) and Right Puzzle Selector Rail (+90° CW) */}
+            <div
+              dir="ltr"
+              className="flex-1 lg:flex-none mobile-landscape:h-full flex items-center justify-between sm:justify-center sm:gap-4 mobile-landscape:justify-center mobile-landscape:gap-2 py-0.5 sm:py-1 mobile-landscape:py-0 min-h-0 w-full relative"
+            >
+              <LeftHintRail
+                points={stats.points || 0}
+                hintCost={HINT_COST}
+                canUseHint={canUseHint}
+                onUseHint={handleUseHint}
+                username={currentAccount?.username}
                 darkMode={settings.darkMode}
-                onNotify={showToast}
-                onOpenContact={() => setIsContactOpen(true)}
+              />
+
+              <div dir="rtl" className="flex-1 sm:flex-none min-w-0 flex items-center justify-center">
+                <GameBoard
+                  wordLength={currentLength}
+                  guesses={currentGame.guesses}
+                  evaluations={currentGame.evaluations}
+                  currentGuess={currentGuess}
+                  isShaking={isShaking}
+                  gameStatus={currentGame.status}
+                  darkMode={settings.darkMode}
+                  highContrast={settings.highContrast}
+                  targetWord={currentGame.targetWord.word}
+                  revealedHints={currentGame.revealedHints || []}
+                />
+              </div>
+
+              <RightLengthRail
+                currentLength={currentLength}
+                onSelectLength={(len) => {
+                  setCurrentLength(len);
+                  setCurrentGuess('');
+                }}
+                darkMode={settings.darkMode}
+                gameStates={gameStates}
               />
             </div>
 
-            {/* Game Board */}
-            <div className="flex-1 flex items-center justify-center py-0.5 sm:py-1.5 min-h-0 w-full">
-              <GameBoard
-                wordLength={currentLength}
-                guesses={currentGame.guesses}
-                evaluations={currentGame.evaluations}
-                currentGuess={currentGuess}
-                isShaking={isShaking}
-                gameStatus={currentGame.status}
-                darkMode={settings.darkMode}
-                highContrast={settings.highContrast}
-                targetWord={currentGame.targetWord.word}
-                revealedHints={currentGame.revealedHints || []}
-              />
-            </div>
-
-            {/* Persian Virtual Keyboard */}
-            <div className="w-full pb-1 sm:pb-2 shrink-0">
+            {/* Persian Virtual Keyboard (+ compact AdBanner stacked directly above it in mobile landscape) */}
+            <div className="w-full pb-1 sm:pb-2 mobile-landscape:pb-0 shrink-0 flex flex-col items-center justify-center mobile-landscape:gap-1.5">
+              <div className="hidden mobile-landscape:block w-full">
+                <AdBanner
+                  position="top"
+                  darkMode={settings.darkMode}
+                  onNotify={showToast}
+                  onOpenContact={() => setIsContactOpen(true)}
+                />
+              </div>
               <PersianKeyboard
                 onChar={handleChar}
                 onEnter={handleEnter}
@@ -1148,6 +1171,7 @@ export default function App() {
         evaluations={currentGame.evaluations}
         wordLength={currentLength}
         hardMode={settings.hardMode}
+        highContrast={settings.highContrast}
         darkMode={settings.darkMode}
         isLoggedIn={Boolean(currentAccount)}
         username={currentAccount?.username}

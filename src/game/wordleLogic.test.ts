@@ -194,18 +194,24 @@ test('getDailyWord selects deterministically from DAILY_WORDS only, never from g
 });
 
 test('DAILY_WORDS and ELIGIBLE_WORDS are separated and properly formatted for 4, 5, and 6 letters', () => {
-  assert.equal(DAILY_WORDS[4].length, 807);
-  assert.equal(DAILY_WORDS[5].length, 578);
-  assert.equal(DAILY_WORDS[6].length, 322);
+  assert.equal(DAILY_WORDS[4].length, 681);
+  assert.equal(DAILY_WORDS[5].length, 503);
+  assert.equal(DAILY_WORDS[6].length, 285);
 
   assert.equal(ELIGIBLE_WORDS[4].length > DAILY_WORDS[4].length, true);
   assert.equal(ELIGIBLE_WORDS[5].length > DAILY_WORDS[5].length, true);
   assert.equal(ELIGIBLE_WORDS[6].length > DAILY_WORDS[6].length, true);
 
-  // Curated words are in DAILY_WORDS and valid guesses
-  assert.equal(DAILY_WORDS[5].some((w) => w.word === 'سرباز'), true);
+  // Curated words (including newly added daily words) are in DAILY_WORDS and valid guesses
   assert.equal(DAILY_WORDS[4].some((w) => w.word === 'اردک'), true);
+  assert.equal(DAILY_WORDS[4].some((w) => w.word === 'کتاب'), true);
+  assert.equal(DAILY_WORDS[4].some((w) => w.word === 'تبلت'), true);
+  assert.equal(DAILY_WORDS[5].some((w) => w.word === 'سرباز'), true);
+  assert.equal(DAILY_WORDS[5].some((w) => w.word === 'مغازه'), true);
+  assert.equal(DAILY_WORDS[5].some((w) => w.word === 'دلستر'), true);
   assert.equal(DAILY_WORDS[6].some((w) => w.word === 'خارپشت'), true);
+  assert.equal(DAILY_WORDS[6].some((w) => w.word === 'کمربند'), true);
+  assert.equal(DAILY_WORDS[6].some((w) => w.word === 'موهیتو'), true);
 
   // Verb forms like نترسی must NEVER be in DAILY_WORDS (daily puzzle targets),
   // but MUST remain in ELIGIBLE_WORDS so players can guess them to clear letters
@@ -213,9 +219,9 @@ test('DAILY_WORDS and ELIGIBLE_WORDS are separated and properly formatted for 4,
   assert.equal(ELIGIBLE_WORDS[5].some((w) => w.word === 'نترسی'), true);
   assert.equal(isWordInVocabulary('نترسی', ELIGIBLE_WORDS[5], DAILY_WORDS[5]), true);
 
-  assert.equal(isWordInVocabulary('سرباز', ELIGIBLE_WORDS[5], DAILY_WORDS[5]), true);
-  assert.equal(isWordInVocabulary('اردک', ELIGIBLE_WORDS[4], DAILY_WORDS[4]), true);
-  assert.equal(isWordInVocabulary('خارپشت', ELIGIBLE_WORDS[6], DAILY_WORDS[6]), true);
+  assert.equal(isWordInVocabulary('تبلت', ELIGIBLE_WORDS[4], DAILY_WORDS[4]), true);
+  assert.equal(isWordInVocabulary('دلستر', ELIGIBLE_WORDS[5], DAILY_WORDS[5]), true);
+  assert.equal(isWordInVocabulary('موهیتو', ELIGIBLE_WORDS[6], DAILY_WORDS[6]), true);
 });
 
 test('Orthography check: مسئله, رئیس, پنگوئن are properly spelled in word lists', () => {

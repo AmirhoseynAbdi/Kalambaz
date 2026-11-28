@@ -41,4 +41,8 @@ return [
     // Optional: set a strong random secret ONLY if you want to trigger send-daily-social.php via HTTP header X-Social-Cron-Secret
     // Leave blank when using cPanel CLI Cron Jobs (recommended).
     'SOCIAL_CRON_SECRET' => '',
+
+    // Optional: n8n Webhook URL for automated Instagram & TikTok posting (can also be configured directly inside /admin)
+    'N8N_WEBHOOK_URL' => '',
+    'N8N_WEBHOOK_SECRET' => '',
 ];

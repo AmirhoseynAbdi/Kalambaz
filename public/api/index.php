@@ -24,8 +24,11 @@ if ($route === '') {
 }
 
 $isAdminRoute = ($route === 'admin' || strpos($route, 'admin/') === 0);
+$isNonJsonPublicRoute = ($route === 'social/rss' || strpos($route, 'social/media/') === 0);
 
-header('Content-Type: application/json; charset=utf-8');
+if (!$isNonJsonPublicRoute) {
+    header('Content-Type: application/json; charset=utf-8');
+}
 if (!$isAdminRoute) {
     header('Access-Control-Allow-Origin: *');
 } else {
@@ -49,6 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 function sendJson(int $status, array $payload): void {
+    header('Content-Type: application/json; charset=utf-8', true);
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
     exit;

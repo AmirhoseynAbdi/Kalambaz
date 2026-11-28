@@ -296,7 +296,11 @@ export const OverviewModule: React.FC<OverviewModuleProps> = ({
                     : 'Telegram Chat 2 (Optional)',
                   ready: data.channels.telegram2,
                 },
-                { name: 'X (Twitter)', ready: data.channels.x },
+                {
+                  name: 'n8n (Instagram / TikTok)',
+                  ready: Boolean(data.channels.n8n),
+                },
+                { name: 'X API (Optional)', ready: data.channels.x },
               ].map((ch) => (
                 <div
                   key={ch.name}

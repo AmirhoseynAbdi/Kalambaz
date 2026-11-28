@@ -26,7 +26,7 @@ export const DesktopSponsorPanel: React.FC<DesktopSponsorPanelProps> = ({
   return (
     <aside
       aria-label={side === 'right' ? 'بخش تبلیغات سمت راست' : 'بخش تبلیغات سمت چپ'}
-      className={`relative z-10 hidden lg:flex flex-col gap-3 w-full max-w-[265px] xl:max-w-[285px] self-center ${
+      className={`relative z-10 hidden lg:flex flex-col gap-3.5 w-full max-w-[290px] xl:max-w-[320px] self-center ${
         side === 'right' ? 'justify-self-start' : 'justify-self-end'
       }`}
     >

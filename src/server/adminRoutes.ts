@@ -1,11 +1,15 @@
 import type { Express, Request, Response, NextFunction } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import {
   getTehranDateTime,
+  publishTelegramPhoto,
   publishTelegramPost,
   publishXPost,
+  type TelegramPhotoInput,
 } from './socialPosts.ts';
 import {
   type VapidKeyPair,
@@ -97,10 +101,12 @@ export interface SocialPostTargets {
   telegram1: boolean;
   telegram2: boolean;
   x: boolean;
+  instagram: boolean;
+  tiktok: boolean;
 }
 
 export interface SocialPostDeliveryItem {
-  channel: 'telegram-1' | 'telegram-2' | 'x';
+  channel: 'telegram-1' | 'telegram-2' | 'x' | 'n8n';
   status: 'sent' | 'failed';
   error?: string;
   at: string;
@@ -110,6 +116,7 @@ export interface AdminSocialPostRecord {
   id: number;
   title: string;
   bodyText: string;
+  mediaUrl: string;
   includeLink: boolean;
   mode: 'draft' | 'template' | 'scheduled' | 'published';
   targets: SocialPostTargets;
@@ -128,11 +135,31 @@ export interface SocialChannelEnvConfig {
   xApiSecret: string;
   xAccessToken: string;
   xAccessTokenSecret: string;
+  n8nWebhookUrl: string;
+  n8nWebhookSecret: string;
   postUrl: string;
+}
+
+export interface N8nWebhookPayload {
+  event: 'social_post.publish' | 'social_post.test';
+  postId: number | null;
+  title: string;
+  text: string;
+  bodyText: string;
+  postUrl: string;
+  mediaUrl: string | null;
+  platforms: Array<'instagram' | 'tiktok'>;
+  publishedAt: string;
 }
 
 export interface SocialPublishTransport {
   publishTelegram: (botToken: string, chatId: string, text: string) => Promise<void>;
+  publishTelegramPhoto?: (
+    botToken: string,
+    chatId: string,
+    caption: string,
+    photo: TelegramPhotoInput
+  ) => Promise<void>;
   publishX: (
     xConfig: {
       xApiKey: string;
@@ -142,6 +169,11 @@ export interface SocialPublishTransport {
     },
     text: string
   ) => Promise<void>;
+  publishN8n?: (
+    webhookUrl: string,
+    webhookSecret: string,
+    payload: N8nWebhookPayload
+  ) => Promise<void>;
 }
 
 export interface AdminRouteDeps {
@@ -150,6 +182,7 @@ export interface AdminRouteDeps {
   getOrCreateVapidKeys: () => VapidKeyPair;
   env?: NodeJS.ProcessEnv;
   transport?: SocialPublishTransport;
+  mediaDir?: string;
 }
 
 const DEFAULT_ANNOUNCEMENT: SiteAnnouncementRecord = {
@@ -208,6 +241,7 @@ export function ensureAdminSchema(db: Database.Database): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL DEFAULT '',
       body_text TEXT NOT NULL,
+      media_url TEXT NOT NULL DEFAULT '',
       include_link INTEGER NOT NULL DEFAULT 1,
       mode TEXT NOT NULL DEFAULT 'draft',
       targets_json TEXT NOT NULL,
@@ -228,6 +262,181 @@ export function ensureAdminSchema(db: Database.Database): void {
       PRIMARY KEY (date_key, word_length)
     );
   `);
+
+  // Safe idempotent migration for existing databases created before media_url was added
+  const cols = db.prepare('PRAGMA table_info(social_posts)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'media_url')) {
+    db.exec("ALTER TABLE social_posts ADD COLUMN media_url TEXT NOT NULL DEFAULT ''");
+  }
+}
+
+export const MAX_SOCIAL_MEDIA_BYTES = 5 * 1024 * 1024;
+export const SAFE_MEDIA_FILENAME_RE = /^[a-f0-9]{32}\.(jpg|png|webp)$/;
+const LOCAL_MEDIA_URL_RE = /^\/api\/social\/media\/([a-f0-9]{32}\.(jpg|png|webp))$/;
+
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+export function validateAndDecodeBase64Image(raw: unknown): {
+  valid: boolean;
+  buffer?: Buffer;
+  ext?: 'jpg' | 'png' | 'webp';
+  mimeType?: string;
+  error?: string;
+} {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { valid: false, error: 'Image data is required.' };
+  }
+  let base64Str = raw.trim();
+  const dataUriMatch = /^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/s.exec(base64Str);
+  if (dataUriMatch) {
+    base64Str = dataUriMatch[1];
+  }
+  base64Str = base64Str.replace(/\s+/g, '');
+
+  // Pre-check approximate decoded size before allocating large buffers
+  const estimatedBytes = Math.floor((base64Str.length * 3) / 4);
+  if (estimatedBytes === 0) {
+    return { valid: false, error: 'Image data is empty.' };
+  }
+  if (estimatedBytes > MAX_SOCIAL_MEDIA_BYTES + 64) {
+    return { valid: false, error: 'Image exceeds maximum allowed size of 5 MB.' };
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64Str)) {
+    return { valid: false, error: 'Invalid base64 image encoding.' };
+  }
+
+  const buffer = Buffer.from(base64Str, 'base64');
+  if (buffer.length < 12) {
+    return { valid: false, error: 'Image file is too small or corrupted.' };
+  }
+  if (buffer.length > MAX_SOCIAL_MEDIA_BYTES) {
+    return { valid: false, error: 'Image exceeds maximum allowed size of 5 MB.' };
+  }
+
+  // Validate magic bytes (never trust file extension or MIME header)
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { valid: true, buffer, ext: 'jpg', mimeType: 'image/jpeg' };
+  }
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { valid: true, buffer, ext: 'png', mimeType: 'image/png' };
+  }
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { valid: true, buffer, ext: 'webp', mimeType: 'image/webp' };
+  }
+
+  return { valid: false, error: 'Unsupported image format. Only JPEG, PNG, and WebP are allowed.' };
+}
+
+function isPrivateOrReservedIpv4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (parts.some((p) => p > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+export function validateHttpsExternalUrl(rawUrl: unknown, label = 'URL'): {
+  valid: boolean;
+  url?: string;
+  error?: string;
+} {
+  if (typeof rawUrl !== 'string') {
+    return { valid: false, error: `${label} must be a string.` };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: `${label} is required.` };
+  }
+  if (trimmed.length > 600) {
+    return { valid: false, error: `${label} is too long.` };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: `${label} must be a valid https:// URL.` };
+  }
+  if (parsed.protocol !== 'https:' || !parsed.hostname) {
+    return { valid: false, error: `${label} must use https://.` };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: `${label} must not contain embedded credentials.` };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === '0.0.0.0' ||
+    host.includes(':') ||
+    host.startsWith('[') ||
+    isPrivateOrReservedIpv4(host) ||
+    !host.includes('.')
+  ) {
+    return { valid: false, error: `${label} must point to a public external domain.` };
+  }
+  return { valid: true, url: parsed.toString() };
+}
+
+export function validatePostMediaUrl(raw: unknown): {
+  valid: boolean;
+  mediaUrl: string;
+  error?: string;
+} {
+  if (raw === undefined || raw === null || raw === '') {
+    return { valid: true, mediaUrl: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { valid: false, mediaUrl: '', error: 'Invalid media URL.' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, mediaUrl: '' };
+  }
+  if (LOCAL_MEDIA_URL_RE.test(trimmed)) {
+    return { valid: true, mediaUrl: trimmed };
+  }
+  const extCheck = validateHttpsExternalUrl(trimmed, 'Photo URL');
+  if (!extCheck.valid || !extCheck.url) {
+    return { valid: false, mediaUrl: '', error: extCheck.error || 'Invalid photo URL.' };
+  }
+  return { valid: true, mediaUrl: extCheck.url };
+}
+
+export function resolveAbsoluteMediaUrl(mediaUrl: string, postUrl: string): string | null {
+  const clean = (mediaUrl || '').trim();
+  if (!clean) return null;
+  if (LOCAL_MEDIA_URL_RE.test(clean)) {
+    return `${postUrl.replace(/\/$/, '')}${clean}`;
+  }
+  if (clean.startsWith('https://')) {
+    return clean;
+  }
+  return null;
 }
 
 function getSetting(db: Database.Database, key: string): string | null {
@@ -263,8 +472,45 @@ export function getSocialChannelEnvConfig(env: NodeJS.ProcessEnv = process.env):
     xApiSecret: (env.X_API_SECRET || '').trim(),
     xAccessToken: (env.X_ACCESS_TOKEN || '').trim(),
     xAccessTokenSecret: (env.X_ACCESS_TOKEN_SECRET || '').trim(),
+    n8nWebhookUrl: (env.N8N_WEBHOOK_URL || '').trim(),
+    n8nWebhookSecret: (env.N8N_WEBHOOK_SECRET || '').trim(),
     postUrl,
   };
+}
+
+export function getN8nWebhookConfig(
+  db: Database.Database | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): { webhookUrl: string; webhookSecret: string; fromEnv: boolean } {
+  const envCfg = getSocialChannelEnvConfig(env);
+  if (envCfg.n8nWebhookUrl) {
+    const check = validateHttpsExternalUrl(envCfg.n8nWebhookUrl, 'N8N_WEBHOOK_URL');
+    if (check.valid && check.url) {
+      return {
+        webhookUrl: check.url,
+        webhookSecret: envCfg.n8nWebhookSecret,
+        fromEnv: true,
+      };
+    }
+  }
+  if (db) {
+    const raw = getSetting(db, 'social_n8n_webhook');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { webhookUrl?: string; webhookSecret?: string };
+        const check = validateHttpsExternalUrl(parsed?.webhookUrl || '', 'n8n Webhook URL');
+        if (check.valid && check.url) {
+          return {
+            webhookUrl: check.url,
+            webhookSecret:
+              typeof parsed?.webhookSecret === 'string' ? parsed.webhookSecret.trim() : '',
+            fromEnv: false,
+          };
+        }
+      } catch {}
+    }
+  }
+  return { webhookUrl: '', webhookSecret: '', fromEnv: false };
 }
 
 function maskChatLabel(chatId: string): string | undefined {
@@ -274,7 +520,10 @@ function maskChatLabel(chatId: string): string | undefined {
   return `${chatId.slice(0, 4)}…${chatId.slice(-3)}`;
 }
 
-export function getSocialChannelReadiness(env: NodeJS.ProcessEnv = process.env) {
+export function getSocialChannelReadiness(
+  env: NodeJS.ProcessEnv = process.env,
+  db?: Database.Database
+) {
   const cfg = getSocialChannelEnvConfig(env);
   const telegram1 = Boolean(cfg.telegramBotToken && cfg.telegramChatId1);
   const telegram2 = Boolean(
@@ -283,14 +532,122 @@ export function getSocialChannelReadiness(env: NodeJS.ProcessEnv = process.env) 
   const x = Boolean(
     cfg.xApiKey && cfg.xApiSecret && cfg.xAccessToken && cfg.xAccessTokenSecret
   );
+  const n8nCfg = getN8nWebhookConfig(db, env);
   return {
     telegram1,
     telegram2,
     x,
+    n8n: Boolean(n8nCfg.webhookUrl),
     postUrl: cfg.postUrl,
+    rssUrl: `${cfg.postUrl}/api/social/rss`,
     telegramChat1Label: telegram1 ? maskChatLabel(cfg.telegramChatId1) : undefined,
     telegramChat2Label: telegram2 ? maskChatLabel(cfg.telegramChatId2) : undefined,
+    n8nWebhookUrl: n8nCfg.webhookUrl || undefined,
+    hasN8nSecret: Boolean(n8nCfg.webhookSecret),
+    hasEnvN8n: n8nCfg.fromEnv,
   };
+}
+
+export function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function guessMediaMimeFromUrl(url: string): string {
+  const lower = url.toLowerCase().split('?')[0];
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+export function buildSocialRssXml(posts: AdminSocialPostRecord[], postUrl: string): string {
+  const cleanPostUrl = postUrl.replace(/\/$/, '');
+  const rssLink = `${cleanPostUrl}/api/social/rss`;
+  const lastBuild = new Date().toUTCString();
+
+  const itemsXml = posts
+    .map((post) => {
+      const fullText = formatPostTextWithLink(post.bodyText, post.includeLink, cleanPostUrl);
+      const itemTitle =
+        post.title.trim() ||
+        Array.from(post.bodyText.replace(/\s+/g, ' ').trim()).slice(0, 80).join('') ||
+        `Kalambaz Post #${post.id}`;
+      const pubDateObj = new Date(post.updatedAt || post.createdAt || Date.now());
+      const pubDate = Number.isNaN(pubDateObj.getTime()) ? lastBuild : pubDateObj.toUTCString();
+      const absMedia = resolveAbsoluteMediaUrl(post.mediaUrl, cleanPostUrl);
+      const mimeType = absMedia ? guessMediaMimeFromUrl(absMedia) : '';
+      const mediaXml = absMedia
+        ? `\n      <enclosure url="${escapeXml(absMedia)}" length="0" type="${escapeXml(mimeType)}" />\n      <media:content url="${escapeXml(absMedia)}" medium="image" type="${escapeXml(mimeType)}" />`
+        : '';
+
+      return `    <item>
+      <title>${escapeXml(itemTitle)}</title>
+      <link>${escapeXml(cleanPostUrl)}</link>
+      <guid isPermaLink="false">kalambaz-post-${post.id}</guid>
+      <pubDate>${escapeXml(pubDate)}</pubDate>
+      <description>${escapeXml(fullText)}</description>${mediaXml}
+    </item>`;
+    })
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>کلمباز | Kalambaz Social Feed</title>
+    <link>${escapeXml(cleanPostUrl)}</link>
+    <description>پست‌های رسمی و روزانه بازی کلمباز</description>
+    <language>fa-IR</language>
+    <lastBuildDate>${escapeXml(lastBuild)}</lastBuildDate>
+    <atom:link href="${escapeXml(rssLink)}" rel="self" type="application/rss+xml" />
+${itemsXml}
+  </channel>
+</rss>
+`;
+}
+
+export async function sendN8nWebhook(
+  webhookUrl: string,
+  webhookSecret: string,
+  payload: N8nWebhookPayload
+): Promise<void> {
+  const urlCheck = validateHttpsExternalUrl(webhookUrl, 'n8n Webhook URL');
+  if (!urlCheck.valid || !urlCheck.url) {
+    throw new Error(urlCheck.error || 'Invalid n8n webhook URL.');
+  }
+
+  const body = JSON.stringify(payload);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'Kalambaz-Social-Studio/1.0',
+  };
+  if (webhookSecret) {
+    headers['X-Kalambaz-Webhook-Secret'] = webhookSecret;
+    headers['X-Kalambaz-Signature'] = `sha256=${crypto
+      .createHmac('sha256', webhookSecret)
+      .update(body, 'utf8')
+      .digest('hex')}`;
+  }
+
+  let res: globalThis.Response;
+  try {
+    res = await fetch(urlCheck.url, {
+      method: 'POST',
+      headers,
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new Error('n8n webhook request failed to connect or timed out.');
+  }
+
+  if (!res.ok) {
+    throw new Error(`n8n webhook rejected the payload (HTTP ${res.status}).`);
+  }
 }
 
 export function validateAnnouncementInput(input: unknown): {
@@ -413,7 +770,15 @@ function normalizeTargets(raw: unknown): SocialPostTargets {
     telegram1: Boolean(obj.telegram1),
     telegram2: Boolean(obj.telegram2),
     x: Boolean(obj.x),
+    instagram: Boolean(obj.instagram),
+    tiktok: Boolean(obj.tiktok),
   };
+}
+
+function hasAnyTargetSelected(targets: SocialPostTargets): boolean {
+  return Boolean(
+    targets.telegram1 || targets.telegram2 || targets.x || targets.instagram || targets.tiktok
+  );
 }
 
 function normalizeScheduledFor(raw: unknown): string | null {
@@ -440,6 +805,7 @@ function mapSocialPostRow(row: {
   id: number;
   title: string;
   body_text: string;
+  media_url?: string;
   include_link: number;
   mode: string;
   targets_json: string;
@@ -449,7 +815,13 @@ function mapSocialPostRow(row: {
   created_at: string;
   updated_at: string;
 }): AdminSocialPostRecord {
-  let targets: SocialPostTargets = { telegram1: true, telegram2: false, x: true };
+  let targets: SocialPostTargets = {
+    telegram1: true,
+    telegram2: false,
+    x: false,
+    instagram: false,
+    tiktok: false,
+  };
   let deliveries: SocialPostDeliveryItem[] = [];
   try {
     targets = normalizeTargets(JSON.parse(row.targets_json));
@@ -469,6 +841,7 @@ function mapSocialPostRow(row: {
     id: Number(row.id),
     title: row.title || '',
     bodyText: row.body_text,
+    mediaUrl: typeof row.media_url === 'string' ? row.media_url : '',
     includeLink: Boolean(row.include_link),
     mode,
     targets,
@@ -482,8 +855,40 @@ function mapSocialPostRow(row: {
 
 const DEFAULT_TRANSPORT: SocialPublishTransport = {
   publishTelegram: publishTelegramPost,
+  publishTelegramPhoto,
   publishX: publishXPost,
+  publishN8n: sendN8nWebhook,
 };
+
+function resolveTelegramPhotoInput(
+  mediaUrl: string,
+  postUrl: string,
+  mediaDir?: string
+): TelegramPhotoInput | null {
+  const clean = (mediaUrl || '').trim();
+  if (!clean) return null;
+  const localMatch = LOCAL_MEDIA_URL_RE.exec(clean);
+  if (localMatch) {
+    const filename = localMatch[1];
+    const ext = localMatch[2];
+    if (mediaDir) {
+      const filePath = path.join(mediaDir, filename);
+      if (fs.existsSync(filePath)) {
+        const buffer = fs.readFileSync(filePath);
+        return {
+          buffer,
+          mimeType: MIME_BY_EXT[ext] || 'image/jpeg',
+          filename,
+        };
+      }
+    }
+    return { url: `${postUrl.replace(/\/$/, '')}${clean}` };
+  }
+  if (clean.startsWith('https://')) {
+    return { url: clean };
+  }
+  return null;
+}
 
 export async function dispatchSocialPostById(
   db: Database.Database,
@@ -492,6 +897,7 @@ export async function dispatchSocialPostById(
     retryFailedOnly?: boolean;
     env?: NodeJS.ProcessEnv;
     transport?: SocialPublishTransport;
+    mediaDir?: string;
   } = {}
 ): Promise<AdminSocialPostRecord | null> {
   const row = db
@@ -500,23 +906,37 @@ export async function dispatchSocialPostById(
   if (!row) return null;
 
   const post = mapSocialPostRow(row);
-  const envCfg = getSocialChannelEnvConfig(options.env || process.env);
+  const env = options.env || process.env;
+  const envCfg = getSocialChannelEnvConfig(env);
   const transport = options.transport || DEFAULT_TRANSPORT;
   const finalText = formatPostTextWithLink(post.bodyText, post.includeLink, envCfg.postUrl);
 
-  const selectedChannels: Array<'telegram-1' | 'telegram-2' | 'x'> = [];
+  const selectedChannels: Array<'telegram-1' | 'telegram-2' | 'x' | 'n8n'> = [];
   if (post.targets.telegram1) selectedChannels.push('telegram-1');
   if (post.targets.telegram2) selectedChannels.push('telegram-2');
   if (post.targets.x) selectedChannels.push('x');
+  if (post.targets.instagram || post.targets.tiktok) selectedChannels.push('n8n');
 
   if (selectedChannels.length === 0) {
-    throw new Error('Select at least one target channel (Telegram or X) before publishing.');
+    throw new Error(
+      'Select at least one target channel (Telegram, X, Instagram, or TikTok) before publishing.'
+    );
   }
 
   const prevByChannel = new Map<string, SocialPostDeliveryItem>();
   for (const d of post.deliveries) {
     prevByChannel.set(d.channel, d);
   }
+
+  const telegramPhoto = resolveTelegramPhotoInput(post.mediaUrl, envCfg.postUrl, options.mediaDir);
+  const sendTelegram = async (chatId: string) => {
+    if (telegramPhoto) {
+      const fn = transport.publishTelegramPhoto || publishTelegramPhoto;
+      await fn(envCfg.telegramBotToken, chatId, finalText, telegramPhoto);
+    } else {
+      await transport.publishTelegram(envCfg.telegramBotToken, chatId, finalText);
+    }
+  };
 
   const nextDeliveries: SocialPostDeliveryItem[] = [];
   for (const channel of selectedChannels) {
@@ -532,12 +952,12 @@ export async function dispatchSocialPostById(
         if (!envCfg.telegramBotToken || !envCfg.telegramChatId1) {
           throw new Error('Telegram Chat 1 credentials are not configured on the server.');
         }
-        await transport.publishTelegram(envCfg.telegramBotToken, envCfg.telegramChatId1, finalText);
+        await sendTelegram(envCfg.telegramChatId1);
       } else if (channel === 'telegram-2') {
         if (!envCfg.telegramBotToken || !envCfg.telegramChatId2) {
           throw new Error('Telegram Chat 2 credentials are not configured on the server.');
         }
-        await transport.publishTelegram(envCfg.telegramBotToken, envCfg.telegramChatId2, finalText);
+        await sendTelegram(envCfg.telegramChatId2);
       } else if (channel === 'x') {
         if (
           !envCfg.xApiKey ||
@@ -559,6 +979,29 @@ export async function dispatchSocialPostById(
           },
           finalText
         );
+      } else if (channel === 'n8n') {
+        const n8nCfg = getN8nWebhookConfig(db, env);
+        if (!n8nCfg.webhookUrl) {
+          throw new Error(
+            'n8n Webhook URL is not configured yet. Add it in RSS & n8n Automation Setup.'
+          );
+        }
+        const platforms: Array<'instagram' | 'tiktok'> = [];
+        if (post.targets.instagram) platforms.push('instagram');
+        if (post.targets.tiktok) platforms.push('tiktok');
+        const payload: N8nWebhookPayload = {
+          event: 'social_post.publish',
+          postId: post.id,
+          title: post.title,
+          text: finalText,
+          bodyText: post.bodyText,
+          postUrl: envCfg.postUrl,
+          mediaUrl: resolveAbsoluteMediaUrl(post.mediaUrl, envCfg.postUrl),
+          platforms,
+          publishedAt: at,
+        };
+        const fn = transport.publishN8n || sendN8nWebhook;
+        await fn(n8nCfg.webhookUrl, n8nCfg.webhookSecret, payload);
       }
       nextDeliveries.push({ channel, status: 'sent', at });
     } catch (err) {
@@ -596,6 +1039,7 @@ export async function dispatchDueScheduledSocialPosts(
     now?: Date;
     env?: NodeJS.ProcessEnv;
     transport?: SocialPublishTransport;
+    mediaDir?: string;
   } = {}
 ): Promise<AdminSocialPostRecord[]> {
   ensureAdminSchema(db);
@@ -622,6 +1066,7 @@ export async function dispatchDueScheduledSocialPosts(
       const dispatched = await dispatchSocialPostById(db, row.id, {
         env: options.env,
         transport: options.transport,
+        mediaDir: options.mediaDir,
       });
       if (dispatched) results.push(dispatched);
     } catch (err) {
@@ -659,6 +1104,7 @@ export function registerAdminRoutes(
   ensureAdminSchema(db);
   const env = deps.env || process.env;
   const transport = deps.transport || DEFAULT_TRANSPORT;
+  const mediaDir = deps.mediaDir || path.join(os.tmpdir(), 'kalambaz-social-media');
 
   const getEnvAdminPassword = () => (env.ADMIN_PASSWORD || '').trim();
 
@@ -736,6 +1182,57 @@ export function registerAdminRoutes(
     } catch (err) {
       console.error('Game config error:', err);
       res.status(500).json({ error: 'Failed to load game configuration.' });
+    }
+  });
+
+  // =========================================================
+  // PUBLIC: GET /api/social/media/:filename (Safe uploaded photo serving)
+  // =========================================================
+  app.get('/api/social/media/:filename', (req, res) => {
+    const filename = String(req.params.filename || '').trim();
+    const match = SAFE_MEDIA_FILENAME_RE.exec(filename);
+    if (!match) {
+      res.status(404).json({ error: 'Media not found.' });
+      return;
+    }
+    const ext = match[1];
+    const resolvedDir = path.resolve(mediaDir);
+    const resolvedFile = path.resolve(resolvedDir, filename);
+    if (!resolvedFile.startsWith(`${resolvedDir}${path.sep}`)) {
+      res.status(404).json({ error: 'Media not found.' });
+      return;
+    }
+    if (!fs.existsSync(resolvedFile)) {
+      res.status(404).json({ error: 'Media not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', MIME_BY_EXT[ext] || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(resolvedFile);
+  });
+
+  // =========================================================
+  // PUBLIC: GET /api/social/rss (RSS 2.0 + Media RSS feed)
+  // =========================================================
+  app.get('/api/social/rss', (_req, res) => {
+    try {
+      const envCfg = getSocialChannelEnvConfig(env);
+      const rows = db
+        .prepare(
+          `SELECT * FROM social_posts
+           WHERE status IN ('sent', 'partial')
+           ORDER BY id DESC
+           LIMIT 30`
+        )
+        .all() as Array<Parameters<typeof mapSocialPostRow>[0]>;
+      const xml = buildSocialRssXml(rows.map(mapSocialPostRow), envCfg.postUrl);
+      res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.send(xml);
+    } catch (err) {
+      console.error('Social RSS error:', err);
+      res.status(500).type('text/plain').send('Failed to generate RSS feed.');
     }
   });
 
@@ -943,7 +1440,7 @@ export function registerAdminRoutes(
         },
         activitySeries: dates14.map((d) => seriesMap.get(d)!),
         todayWords,
-        channels: getSocialChannelReadiness(env),
+        channels: getSocialChannelReadiness(env, db),
         announcement: getAnnouncement(db),
       });
     } catch (err) {
@@ -1146,8 +1643,111 @@ export function registerAdminRoutes(
   });
 
   // =========================================================
-  // SOCIAL POST STUDIO (MANUAL + SCHEDULED + TEMPLATES + LOG)
+  // SOCIAL POST STUDIO (MEDIA + WEBHOOK + MANUAL + SCHEDULED + LOG)
   // =========================================================
+  app.post('/api/admin/social/upload', requireAdminAuth, (req, res) => {
+    try {
+      const check = validateAndDecodeBase64Image(req.body?.dataBase64);
+      if (!check.valid || !check.buffer || !check.ext || !check.mimeType) {
+        res.status(400).json({ error: check.error || 'Invalid image upload.' });
+        return;
+      }
+      if (!fs.existsSync(mediaDir)) {
+        fs.mkdirSync(mediaDir, { recursive: true });
+      }
+      const filename = `${crypto.randomBytes(16).toString('hex')}.${check.ext}`;
+      const targetPath = path.join(mediaDir, filename);
+      fs.writeFileSync(targetPath, check.buffer);
+
+      const mediaUrl = `/api/social/media/${filename}`;
+      const envCfg = getSocialChannelEnvConfig(env);
+      res.status(201).json({
+        ok: true,
+        mediaUrl,
+        publicUrl: `${envCfg.postUrl}${mediaUrl}`,
+        mimeType: check.mimeType,
+        sizeBytes: check.buffer.length,
+      });
+    } catch (err) {
+      console.error('Admin social upload error:', err);
+      res.status(500).json({ error: 'Failed to save uploaded photo.' });
+    }
+  });
+
+  app.put('/api/admin/social/webhook', requireAdminAuth, (req, res) => {
+    try {
+      const rawUrl = typeof req.body?.webhookUrl === 'string' ? req.body.webhookUrl.trim() : '';
+      const rawSecret =
+        typeof req.body?.webhookSecret === 'string' ? req.body.webhookSecret.trim().slice(0, 200) : undefined;
+      const clearSecret = Boolean(req.body?.clearSecret);
+
+      if (!rawUrl) {
+        setSetting(db, 'social_n8n_webhook', JSON.stringify({ webhookUrl: '', webhookSecret: '' }));
+        res.json({ ok: true, channels: getSocialChannelReadiness(env, db) });
+        return;
+      }
+
+      const check = validateHttpsExternalUrl(rawUrl, 'n8n Webhook URL');
+      if (!check.valid || !check.url) {
+        res.status(400).json({ error: check.error || 'Invalid n8n webhook URL.' });
+        return;
+      }
+
+      let existingSecret = '';
+      try {
+        const prev = getSetting(db, 'social_n8n_webhook');
+        if (prev) {
+          const parsed = JSON.parse(prev) as { webhookSecret?: string };
+          if (typeof parsed?.webhookSecret === 'string') existingSecret = parsed.webhookSecret;
+        }
+      } catch {}
+
+      const nextSecret = clearSecret
+        ? ''
+        : rawSecret !== undefined && rawSecret !== ''
+          ? rawSecret
+          : existingSecret;
+
+      setSetting(
+        db,
+        'social_n8n_webhook',
+        JSON.stringify({ webhookUrl: check.url, webhookSecret: nextSecret })
+      );
+      res.json({ ok: true, channels: getSocialChannelReadiness(env, db) });
+    } catch (err) {
+      console.error('Admin update n8n webhook error:', err);
+      res.status(500).json({ error: 'Failed to save n8n webhook settings.' });
+    }
+  });
+
+  app.post('/api/admin/social/webhook/test', requireAdminAuth, async (_req, res) => {
+    try {
+      const n8nCfg = getN8nWebhookConfig(db, env);
+      if (!n8nCfg.webhookUrl) {
+        res.status(400).json({ error: 'Configure and save an n8n Webhook URL first.' });
+        return;
+      }
+      const envCfg = getSocialChannelEnvConfig(env);
+      const payload: N8nWebhookPayload = {
+        event: 'social_post.test',
+        postId: null,
+        title: 'Kalambaz n8n Test',
+        text: `تست اتصال کلمباز به n8n\n${envCfg.postUrl}`,
+        bodyText: 'تست اتصال کلمباز به n8n',
+        postUrl: envCfg.postUrl,
+        mediaUrl: null,
+        platforms: ['instagram', 'tiktok'],
+        publishedAt: new Date().toISOString(),
+      };
+      const fn = transport.publishN8n || sendN8nWebhook;
+      await fn(n8nCfg.webhookUrl, n8nCfg.webhookSecret, payload);
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'n8n webhook test failed.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
   app.get('/api/admin/social/posts', requireAdminAuth, (_req, res) => {
     try {
       const rows = db
@@ -1155,7 +1755,7 @@ export function registerAdminRoutes(
         .all() as Array<Parameters<typeof mapSocialPostRow>[0]>;
       res.json({
         posts: rows.map(mapSocialPostRow),
-        channels: getSocialChannelReadiness(env),
+        channels: getSocialChannelReadiness(env, db),
       });
     } catch (err) {
       console.error('Admin get social posts error:', err);
@@ -1173,6 +1773,11 @@ export function registerAdminRoutes(
         res.status(400).json({ error: 'Post text is required and must be under 2000 characters.' });
         return;
       }
+      const mediaCheck = validatePostMediaUrl(req.body?.mediaUrl);
+      if (!mediaCheck.valid) {
+        res.status(400).json({ error: mediaCheck.error || 'Invalid photo URL.' });
+        return;
+      }
       const includeLink = req.body?.includeLink !== false;
       const targets = normalizeTargets(req.body?.targets);
       const requestedMode = String(req.body?.mode || 'draft');
@@ -1183,6 +1788,12 @@ export function registerAdminRoutes(
       let status: AdminSocialPostRecord['status'] = 'draft';
 
       if (publishNow) {
+        if (!hasAnyTargetSelected(targets)) {
+          res.status(400).json({
+            error: 'Select at least one channel (Telegram, X, Instagram, or TikTok) before publishing.',
+          });
+          return;
+        }
         mode = 'published';
         status = 'draft';
       } else if (requestedMode === 'template') {
@@ -1193,7 +1804,7 @@ export function registerAdminRoutes(
           res.status(400).json({ error: 'Valid scheduled date/time (YYYY-MM-DDTHH:mm) is required.' });
           return;
         }
-        if (!targets.telegram1 && !targets.telegram2 && !targets.x) {
+        if (!hasAnyTargetSelected(targets)) {
           res.status(400).json({ error: 'Select at least one channel to schedule this post.' });
           return;
         }
@@ -1205,12 +1816,13 @@ export function registerAdminRoutes(
       const info = db
         .prepare(
           `INSERT INTO social_posts
-           (title, body_text, include_link, mode, targets_json, scheduled_for, status, deliveries_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`
+           (title, body_text, media_url, include_link, mode, targets_json, scheduled_for, status, deliveries_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`
         )
         .run(
           title,
           bodyText,
+          mediaCheck.mediaUrl,
           includeLink ? 1 : 0,
           mode,
           JSON.stringify(targets),
@@ -1222,7 +1834,11 @@ export function registerAdminRoutes(
 
       const postId = Number(info.lastInsertRowid);
       if (publishNow) {
-        const published = await dispatchSocialPostById(db, postId, { env, transport });
+        const published = await dispatchSocialPostById(db, postId, {
+          env,
+          transport,
+          mediaDir,
+        });
         res.status(201).json({ ok: true, post: published });
         return;
       }
@@ -1259,6 +1875,15 @@ export function registerAdminRoutes(
         res.status(400).json({ error: 'Post text must be between 1 and 2000 characters.' });
         return;
       }
+      let mediaUrl = existing.mediaUrl;
+      if (req.body?.mediaUrl !== undefined) {
+        const mediaCheck = validatePostMediaUrl(req.body.mediaUrl);
+        if (!mediaCheck.valid) {
+          res.status(400).json({ error: mediaCheck.error || 'Invalid photo URL.' });
+          return;
+        }
+        mediaUrl = mediaCheck.mediaUrl;
+      }
       const includeLink =
         typeof req.body?.includeLink === 'boolean' ? req.body.includeLink : existing.includeLink;
       const targets = req.body?.targets ? normalizeTargets(req.body.targets) : existing.targets;
@@ -1285,11 +1910,12 @@ export function registerAdminRoutes(
       const nowIso = new Date().toISOString();
       db.prepare(
         `UPDATE social_posts
-         SET title = ?, body_text = ?, include_link = ?, mode = ?, targets_json = ?, scheduled_for = ?, status = ?, updated_at = ?
+         SET title = ?, body_text = ?, media_url = ?, include_link = ?, mode = ?, targets_json = ?, scheduled_for = ?, status = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         title,
         bodyText,
+        mediaUrl,
         includeLink ? 1 : 0,
         mode,
         JSON.stringify(targets),
@@ -1327,6 +1953,7 @@ export function registerAdminRoutes(
         retryFailedOnly,
         env,
         transport,
+        mediaDir,
       });
       if (!updated) {
         res.status(404).json({ error: 'Post not found.' });

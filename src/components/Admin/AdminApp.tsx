@@ -642,6 +642,10 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
               lang={lang}
               t={t}
               onPostsChange={setSocialPosts}
+              onChannelsChange={(nextChannels) => {
+                setSocialChannels(nextChannels);
+                setOverview((prev) => (prev ? { ...prev, channels: nextChannels } : prev));
+              }}
               onNotify={showToast}
             />
           )}

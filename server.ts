@@ -233,7 +233,15 @@ function formatUserAccount(row: DbUserRow) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '512kb' }));
+  const uploadJsonParser = express.json({ limit: '8mb' });
+  const defaultJsonParser = express.json({ limit: '512kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/admin/social/upload') {
+      uploadJsonParser(req, res, next);
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -656,10 +664,12 @@ async function startServer() {
     }
   });
 
+  const socialMediaDir = path.join(dataDir, 'social-media');
   registerAdminRoutes(app, db, {
     hashPassword,
     verifyPassword,
     getOrCreateVapidKeys: getOrCreateServerVapidKeys,
+    mediaDir: socialMediaDir,
   });
 
   // Vite middleware in development, static dist in production
@@ -688,7 +698,7 @@ async function startServer() {
     if (scheduledRunning) return;
     scheduledRunning = true;
     try {
-      const dispatched = await dispatchDueScheduledSocialPosts(db);
+      const dispatched = await dispatchDueScheduledSocialPosts(db, { mediaDir: socialMediaDir });
       if (dispatched.length > 0) {
         console.info(`Dispatched ${dispatched.length} scheduled social post(s).`);
       }

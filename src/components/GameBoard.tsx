@@ -33,14 +33,23 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const targetChars = Array.from(normalizePersian(targetWord));
   const rows = Array.from({ length: maxGuesses });
 
-  const maxTilePx = wordLength === 6 ? 54 : wordLength === 5 ? 58 : 62;
-  const tileDimension = `clamp(36px, min(calc((100vw - 44px) / ${wordLength}), calc((100dvh - 340px) / ${maxGuesses})), ${maxTilePx}px)`;
+  const maxTilePx = wordLength === 6 ? 52 : wordLength === 5 ? 58 : 62;
+  const landscapeMaxTilePx = wordLength === 6 ? 42 : wordLength === 5 ? 46 : 48;
+  const horizontalReservePx = 96 + (wordLength - 1) * 4;
+  const tileDimension = `clamp(34px, min(calc((100vw - ${horizontalReservePx}px) / ${wordLength}), calc((100dvh - 330px) / ${maxGuesses})), ${maxTilePx}px)`;
 
   return (
     <div
       role="grid"
       aria-label="جدول حدس کلمات کلمباز"
-      className="flex flex-col items-center justify-center gap-1.5 sm:gap-2 my-auto max-w-full px-1.5"
+      style={
+        {
+          '--word-len': wordLength,
+          '--max-guesses': maxGuesses,
+          '--landscape-max-tile': `${landscapeMaxTilePx}px`,
+        } as React.CSSProperties
+      }
+      className="flex flex-col items-center justify-center gap-1.5 sm:gap-2 mobile-landscape:gap-1 my-auto max-w-full px-0.5"
     >
       {rows.map((_, rowIndex) => {
         const isSubmitted = rowIndex < guesses.length;
@@ -66,7 +75,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           <div
             key={rowIndex}
             role="row"
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 transition-transform ${
+            className={`flex items-center justify-center gap-1 sm:gap-1.5 mobile-landscape:gap-1 transition-transform ${
               isCurrent && isShaking ? 'animate-tile-shake' : ''
             }`}
           >
@@ -115,7 +124,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   ? 'text-lg sm:text-2xl'
                   : wordLength === 5
                   ? 'text-xl sm:text-2xl'
-                  : 'text-xl sm:text-3xl';
+                  : 'text-2xl sm:text-3xl';
 
               return (
                 <div
@@ -134,14 +143,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     animationDelay: isWinningRow ? `${colIndex * 120}ms` : undefined,
                     transitionDelay: isSubmitted ? `${colIndex * 140}ms` : undefined,
                   }}
-                  className={`relative flex items-center justify-center rounded-xl select-none transition-colors duration-200 ${fontSizeClass} ${tileStyleClass} ${
+                  className={`kalambaz-board-tile relative flex items-center justify-center rounded-xl select-none transition-colors duration-200 ${fontSizeClass} ${tileStyleClass} ${
                     isCurrent && letter ? 'animate-tile-pop' : ''
                   } ${isWinningRow ? 'animate-tile-win' : ''}`}
                 >
                   {isCurrent && isHintedGreen && (
                     <span
                       title={`حرف سبز راهنما: ${hintedChar}`}
-                      className="absolute top-0.5 left-1 text-[9px] leading-none select-none pointer-events-none"
+                      className="absolute top-0.5 left-1 text-[8px] leading-none select-none pointer-events-none"
                     >
                       💡
                     </span>

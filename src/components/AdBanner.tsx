@@ -212,7 +212,7 @@ export const AdBanner: React.FC<AdBannerProps> = ({
     );
   }
 
-  // Small horizontal ad banner slider (4 slides with same text & 4 different colors)
+  // Stretched horizontal ad banner slider filling full width & freed vertical distance cleanly
   return (
     <div
       role="region"
@@ -237,97 +237,110 @@ export const AdBanner: React.FC<AdBannerProps> = ({
         }
         touchStartX.current = null;
       }}
-      className={`w-full max-w-xl mx-auto px-1.5 sm:px-2 shrink-0 ${
-        position === 'top' ? 'mb-0.5' : 'mt-0.5'
-      }`}
+      className={`w-full shrink-0 ${position === 'top' ? 'mt-0.5 mb-1.5 mobile-landscape:mt-0 mobile-landscape:mb-1' : 'mt-1.5'}`}
     >
       <div
-        className={`relative overflow-hidden rounded-xl px-2.5 py-1.5 sm:px-3 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 transition-colors duration-500 ${bgClasses}`}
+        className={`relative overflow-hidden rounded-2xl mobile-landscape:rounded-xl px-3 py-2.5 sm:px-4 sm:py-3 mobile-landscape:px-2.5 mobile-landscape:py-1.5 flex flex-col gap-2 mobile-landscape:gap-0 transition-colors duration-500 ${bgClasses}`}
       >
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-          <span className="text-sm sm:text-base shrink-0 select-none">
-            {ad.icon}
-          </span>
-          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-0 sm:gap-1.5 truncate">
-            <h4 className="text-[11px] sm:text-xs font-extrabold truncate leading-tight">
-              {ad.title}
-            </h4>
-            <span className="hidden sm:inline opacity-50">·</span>
-            <span
-              dir="ltr"
-              className={`text-[9px] sm:text-[11px] font-mono font-bold truncate leading-tight ${emailClasses}`}
+        {/* Top Row: Icon + Title/Tagline + CTA */}
+        <div className="flex items-center justify-between gap-2.5 mobile-landscape:gap-2">
+          <div className="flex items-center gap-2.5 mobile-landscape:gap-2 min-w-0 flex-1">
+            <div
+              className={`w-9 h-9 sm:w-10 sm:h-10 mobile-landscape:w-8 mobile-landscape:h-8 rounded-xl mobile-landscape:rounded-lg flex items-center justify-center text-lg sm:text-xl mobile-landscape:text-base shrink-0 select-none ${boxClasses}`}
             >
-              {ad.variant === 'social' ? KALAMBAZ_SOCIALS.telegram.handle : email}
-            </span>
+              {ad.icon}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h4 className="text-xs sm:text-sm mobile-landscape:text-xs font-extrabold leading-snug truncate">
+                {ad.title}
+              </h4>
+              <p className="text-[11px] sm:text-xs mobile-landscape:text-[10px] font-medium opacity-85 leading-snug line-clamp-1">
+                {ad.tagline}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {ad.variant === 'social' ? (
+              <>
+                <a
+                  href={KALAMBAZ_SOCIALS.telegram.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`کانال تلگرام ${KALAMBAZ_SOCIALS.telegram.handle}`}
+                  className="flex items-center gap-1 text-[11px] sm:text-xs font-extrabold px-2.5 py-2 mobile-landscape:py-1.5 rounded-xl mobile-landscape:rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white transition-colors whitespace-nowrap"
+                >
+                  <TelegramIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>تلگرام</span>
+                </a>
+                <a
+                  href={KALAMBAZ_SOCIALS.x.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`صفحه ایکس ${KALAMBAZ_SOCIALS.x.handle}`}
+                  className="flex items-center gap-1 text-[11px] sm:text-xs font-extrabold px-2.5 py-2 mobile-landscape:py-1.5 rounded-xl mobile-landscape:rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white transition-colors whitespace-nowrap"
+                >
+                  <XSocialIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>X</span>
+                </a>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClickAd}
+                className={`flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold px-3 py-2 mobile-landscape:px-2.5 mobile-landscape:py-1.5 rounded-xl mobile-landscape:rounded-lg text-white transition-colors duration-300 whitespace-nowrap shadow-xs ${btnClasses}`}
+              >
+                <Mail className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span>{ad.ctaText}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 4 Slide Indicator Dots */}
+        {/* Bottom Strip: Full Contact Email / Social Handle + Slide Indicator Dots */}
         <div
-          className="flex items-center gap-1 shrink-0 px-0.5"
-          role="tablist"
-          aria-label="انتخاب اسلاید تبلیغ"
+          className={`flex mobile-landscape:hidden items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl ${boxClasses}`}
         >
-          {BANNER_ADS.map((item, idx) => {
-            const isActive = idx === currentIndex;
-            const dotColors = [
-              'bg-emerald-400',
-              'bg-purple-400',
-              'bg-sky-400',
-              'bg-amber-400',
-            ];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-label={`بنر ${idx + 1}`}
-                onClick={() => setActiveSlide(idx)}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  isActive
-                    ? `w-3.5 ${dotColors[idx % dotColors.length]} opacity-100`
-                    : 'w-1.5 bg-current opacity-35 hover:opacity-70'
-                }`}
-              />
-            );
-          })}
-        </div>
+          <span
+            dir="ltr"
+            className={`text-[11px] sm:text-xs font-mono font-extrabold tracking-wide leading-none ${emailClasses}`}
+          >
+            {ad.variant === 'social'
+              ? `${KALAMBAZ_SOCIALS.telegram.handle}  •  ${KALAMBAZ_SOCIALS.x.handle}`
+              : email}
+          </span>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {ad.variant === 'social' ? (
-            <>
-              <a
-                href={KALAMBAZ_SOCIALS.telegram.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`کانال تلگرام ${KALAMBAZ_SOCIALS.telegram.handle}`}
-                className="flex items-center gap-1 text-[10px] sm:text-xs font-extrabold px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white transition-colors whitespace-nowrap"
-              >
-                <TelegramIcon className="w-3 h-3 shrink-0" />
-                <span>تلگرام</span>
-              </a>
-              <a
-                href={KALAMBAZ_SOCIALS.x.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={`صفحه ایکس ${KALAMBAZ_SOCIALS.x.handle}`}
-                className="flex items-center gap-1 text-[10px] sm:text-xs font-extrabold px-2.5 py-1 rounded-lg bg-[#0f172a] hover:bg-[#1e293b] text-white transition-colors whitespace-nowrap"
-              >
-                <XSocialIcon className="w-3 h-3 shrink-0" />
-                <span>X</span>
-              </a>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={handleClickAd}
-              className={`flex items-center gap-1 text-[10px] sm:text-xs font-extrabold px-2.5 py-1 rounded-lg text-white transition-colors duration-300 whitespace-nowrap ${btnClasses}`}
-            >
-              <Mail className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
-              <span>{ad.ctaText}</span>
-            </button>
-          )}
+          {/* 4 Slide Indicator Dots */}
+          <div
+            className="flex items-center gap-1.5 shrink-0"
+            role="tablist"
+            aria-label="انتخاب اسلاید تبلیغ"
+          >
+            {BANNER_ADS.map((item, idx) => {
+              const isActive = idx === currentIndex;
+              const dotColors = [
+                'bg-emerald-400',
+                'bg-purple-400',
+                'bg-sky-400',
+                'bg-amber-400',
+              ];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`بنر ${idx + 1}`}
+                  onClick={() => setActiveSlide(idx)}
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    isActive
+                      ? `w-4 ${dotColors[idx % dotColors.length]} opacity-100`
+                      : 'w-1.5 bg-current opacity-35 hover:opacity-70'
+                  }`}
+                />
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

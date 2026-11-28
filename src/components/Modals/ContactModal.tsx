@@ -18,8 +18,8 @@ export const ContactModal: React.FC<ContactModalProps> = ({
   if (!isOpen) return null;
 
   const email = 'justhawkstuff@gmail.com';
-  const instagramId = '@aha_hawk';
-  const instagramUrl = 'https://instagram.com/aha_hawk';
+  const instagramId = '@kalambaz_ir';
+  const instagramUrl = 'https://instagram.com/kalambaz_ir';
 
   const handleCopy = (text: string, label: string) => {
     try {

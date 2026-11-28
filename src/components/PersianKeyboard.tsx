@@ -277,7 +277,7 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
           }}
           aria-label={hasAlts ? `حرف ${char} (${alts.join('، ')})` : `حرف ${char}`}
           title={hasAlts ? `نگه دارید یا کلیک راست برای: ${alts.join(' ، ')}` : undefined}
-          className={`w-full h-11 sm:h-12 rounded-lg sm:rounded-xl text-sm sm:text-base font-bold flex flex-col items-center justify-center transition-colors active:scale-95 relative touch-manipulation select-none ${getKeyColor(
+          className={`w-full h-11 sm:h-12 mobile-landscape:h-10 rounded-lg sm:rounded-xl mobile-landscape:rounded-lg text-sm sm:text-base mobile-landscape:text-xs font-bold flex flex-col items-center justify-center transition-colors active:scale-95 relative touch-manipulation select-none ${getKeyColor(
             char
           )} ${isPulsing ? `animate-key-pulse ${pulseTheme.pulseRingClass}` : ''}`}
         >
@@ -341,20 +341,20 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
       aria-label="صفحه‌کلید فارسی کلمباز"
       data-theme-length={wordLength}
       style={pulseCssVars}
-      className="w-full max-w-xl mx-auto px-1 sm:px-2 pt-0.5 pb-1.5 sm:pb-2 flex flex-col gap-1.5 select-none shrink-0"
+      className="w-full max-w-xl mx-auto px-1 sm:px-2 mobile-landscape:px-0 pt-0.5 pb-1.5 sm:pb-2 mobile-landscape:pb-0 flex flex-col gap-1.5 mobile-landscape:gap-1 select-none shrink-0"
     >
       {/* Row 1 (12 keys) */}
-      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5">
+      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5 mobile-landscape:gap-[3px]">
         {ROW_1.map((char) => renderKey(char, 'max-w-[44px]'))}
       </div>
 
       {/* Row 2 (11 keys) */}
-      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5 px-1.5 sm:px-3">
+      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5 mobile-landscape:gap-[3px] px-1.5 sm:px-3 mobile-landscape:px-1">
         {ROW_2.map((char) => renderKey(char, 'max-w-[46px]'))}
       </div>
 
       {/* Row 3 with Enter and Backspace */}
-      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5">
+      <div className="flex items-center justify-center gap-[4px] sm:gap-1.5 mobile-landscape:gap-[3px]">
         {/* Enter key (Green in Night Mode, Purple in Day Mode) */}
         <button
           type="button"
@@ -363,7 +363,7 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
           data-pulsing={isEnterPulsing ? 'true' : undefined}
           onClick={handleEnterClick}
           aria-label="ثبت حدس کلمه"
-          className={`flex-[1.5] max-w-[74px] h-11 sm:h-12 rounded-lg sm:rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 transition-colors active:scale-95 touch-manipulation shrink-0 text-white relative shadow-[0_2px_0_rgba(0,0,0,0.28)] ${
+          className={`flex-[1.5] max-w-[74px] h-11 sm:h-12 mobile-landscape:h-10 rounded-lg sm:rounded-xl mobile-landscape:rounded-lg font-extrabold text-xs sm:text-sm mobile-landscape:text-xs flex items-center justify-center gap-1 transition-colors active:scale-95 touch-manipulation shrink-0 text-white relative shadow-[0_2px_0_rgba(0,0,0,0.28)] ${
             darkMode
               ? 'bg-[#15803d] hover:bg-[#16a34a]'
               : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
@@ -383,14 +383,14 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
           data-pulsing={isDeletePulsing ? 'true' : undefined}
           onClick={handleDeleteClick}
           aria-label="حذف حرف آخر"
-          className={`flex-[1.5] max-w-[74px] h-11 sm:h-12 rounded-lg sm:rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 transition-colors active:scale-95 touch-manipulation shrink-0 text-white relative shadow-[0_2px_0_rgba(0,0,0,0.28)] ${
+          className={`flex-[1.5] max-w-[74px] h-11 sm:h-12 mobile-landscape:h-10 rounded-lg sm:rounded-xl mobile-landscape:rounded-lg font-extrabold text-xs sm:text-sm mobile-landscape:text-xs flex items-center justify-center gap-1 transition-colors active:scale-95 touch-manipulation shrink-0 text-white relative shadow-[0_2px_0_rgba(0,0,0,0.28)] ${
             darkMode
               ? 'bg-[#7e22ce] hover:bg-[#9333ea]'
               : 'bg-[#15803d] hover:bg-[#166534]'
           } ${isDeletePulsing ? `animate-key-pulse ${pulseTheme.pulseRingClass}` : ''}`}
         >
           <Delete className="w-4 h-4 shrink-0" />
-          <span className="hidden sm:inline">حذف</span>
+          <span className="hidden sm:inline mobile-landscape:hidden">حذف</span>
         </button>
       </div>
     </div>

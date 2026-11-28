@@ -2,16 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type http from 'node:http';
 import Database from 'better-sqlite3';
 import {
+  buildSocialRssXml,
   dispatchDueScheduledSocialPosts,
   ensureAdminSchema,
   formatPostTextWithLink,
   registerAdminRoutes,
+  validateAndDecodeBase64Image,
   validateAnnouncementInput,
+  validateHttpsExternalUrl,
   validateWordOverrideInput,
+  type N8nWebhookPayload,
 } from './adminRoutes.ts';
+import type { TelegramPhotoInput } from './socialPosts.ts';
 import { generateVapidKeyPair } from './webPush.ts';
 
 function hashPw(password: string): string {
@@ -70,21 +78,36 @@ async function startTestApp(
   db: Database.Database,
   options: {
     env?: NodeJS.ProcessEnv;
+    mediaDir?: string;
     publishTelegram?: (botToken: string, chatId: string, text: string) => Promise<void>;
+    publishTelegramPhoto?: (
+      botToken: string,
+      chatId: string,
+      caption: string,
+      photo: TelegramPhotoInput
+    ) => Promise<void>;
     publishX?: (cfg: any, text: string) => Promise<void>;
+    publishN8n?: (
+      webhookUrl: string,
+      webhookSecret: string,
+      payload: N8nWebhookPayload
+    ) => Promise<void>;
   } = {}
 ): Promise<{ baseUrl: string; close: () => Promise<void> }> {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '8mb' }));
   const vapid = generateVapidKeyPair();
   registerAdminRoutes(app, db, {
     hashPassword: hashPw,
     verifyPassword: verifyPw,
     getOrCreateVapidKeys: () => vapid,
     env: options.env || {},
+    mediaDir: options.mediaDir,
     transport: {
       publishTelegram: options.publishTelegram || (async () => {}),
+      publishTelegramPhoto: options.publishTelegramPhoto || (async () => {}),
       publishX: options.publishX || (async () => {}),
+      publishN8n: options.publishN8n || (async () => {}),
     },
   });
 
@@ -398,3 +421,164 @@ test('manual social posts support partial failure retry and scheduled cron dispa
     db.close();
   }
 });
+
+test('validateAndDecodeBase64Image enforces magic bytes and blocks spoofed files', () => {
+  // Valid 1x1 PNG
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const okPng = validateAndDecodeBase64Image(`data:image/png;base64,${pngBytes.toString('base64')}`);
+  assert.equal(okPng.valid, true);
+  assert.equal(okPng.ext, 'png');
+  assert.equal(okPng.mimeType, 'image/png');
+
+  // Spoofed HTML payload claiming to be image/png
+  const htmlSpoof = Buffer.from('<html><script>alert(1)</script></html>', 'utf8').toString('base64');
+  const badSpoof = validateAndDecodeBase64Image(`data:image/png;base64,${htmlSpoof}`);
+  assert.equal(badSpoof.valid, false);
+
+  // Valid JPEG header
+  const fakeJpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(32)]);
+  const okJpg = validateAndDecodeBase64Image(fakeJpg.toString('base64'));
+  assert.equal(okJpg.valid, true);
+  assert.equal(okJpg.ext, 'jpg');
+});
+
+test('validateHttpsExternalUrl blocks SSRF internal, loopback, metadata, and non-HTTPS targets', () => {
+  assert.equal(validateHttpsExternalUrl('https://n8n.example.com/webhook/abc').valid, true);
+  assert.equal(validateHttpsExternalUrl('http://n8n.example.com/webhook/abc').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://localhost/webhook').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://127.0.0.1/webhook').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://169.254.169.254/latest/meta-data').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://10.0.0.5/hook').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://192.168.1.10/hook').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://172.16.0.1/hook').valid, false);
+  assert.equal(validateHttpsExternalUrl('https://user:pass@n8n.example.com/hook').valid, false);
+});
+
+test('photo upload, public serving, Telegram photo dispatch, n8n Instagram/TikTok webhook, and RSS XML work end-to-end', async () => {
+  const db = createTestDb();
+  const tmpMediaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kalambaz-media-test-'));
+  const tgPhotoCalls: Array<{ chatId: string; caption: string; photo: TelegramPhotoInput }> = [];
+  const n8nCalls: Array<{ url: string; secret: string; payload: N8nWebhookPayload }> = [];
+
+  const env: NodeJS.ProcessEnv = {
+    ADMIN_PASSWORD: 'PhotoAdminPassword1',
+    TELEGRAM_BOT_TOKEN: '123456:ABCDEF_valid_token_sample',
+    TELEGRAM_CHAT_ID_1: '@kalambaz_ir',
+    SOCIAL_POSTS_URL: 'https://kalambaz.ir',
+  };
+
+  const { baseUrl, close } = await startTestApp(db, {
+    env,
+    mediaDir: tmpMediaDir,
+    publishTelegramPhoto: async (_tok, chatId, caption, photo) => {
+      tgPhotoCalls.push({ chatId, caption, photo });
+    },
+    publishN8n: async (url, secret, payload) => {
+      n8nCalls.push({ url, secret, payload });
+    },
+  });
+
+  try {
+    const { token } = await (
+      await fetch(`${baseUrl}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'PhotoAdminPassword1' }),
+      })
+    ).json();
+
+    // 1. Upload valid PNG photo
+    const pngBase64 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const upRes = await fetch(`${baseUrl}/api/admin/social/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ dataBase64: pngBase64 }),
+    });
+    assert.equal(upRes.status, 201);
+    const upData = await upRes.json();
+    assert.match(upData.mediaUrl, /^\/api\/social\/media\/[a-f0-9]{32}\.png$/);
+
+    // 2. Publicly serve uploaded photo with nosniff header; reject traversal
+    const imgRes = await fetch(`${baseUrl}${upData.mediaUrl}`);
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('content-type'), 'image/png');
+    assert.equal(imgRes.headers.get('x-content-type-options'), 'nosniff');
+
+    const badMediaRes = await fetch(`${baseUrl}/api/social/media/..%2Fserver.ts`);
+    assert.equal(badMediaRes.status, 404);
+
+    // 3. Reject SSRF n8n webhook URL, accept valid HTTPS URL + secret
+    const badHook = await fetch(`${baseUrl}/api/admin/social/webhook`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ webhookUrl: 'http://127.0.0.1:5678/webhook/test' }),
+    });
+    assert.equal(badHook.status, 400);
+
+    const goodHook = await fetch(`${baseUrl}/api/admin/social/webhook`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        webhookUrl: 'https://n8n.kalambaz-automation.example/webhook/social',
+        webhookSecret: 'super-secret-123',
+      }),
+    });
+    assert.equal(goodHook.status, 200);
+    const hookData = await goodHook.json();
+    assert.equal(hookData.channels.n8n, true);
+    assert.equal(hookData.channels.hasN8nSecret, true);
+
+    // 4. Publish post with photo to Telegram 1 + Instagram + TikTok
+    const postRes = await fetch(`${baseUrl}/api/admin/social/posts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        title: 'چالش تصویری <امروز> & فردا',
+        bodyText: 'حدس بزن کلمه امروز چیه!',
+        mediaUrl: upData.mediaUrl,
+        includeLink: true,
+        mode: 'published',
+        targets: { telegram1: true, telegram2: false, x: false, instagram: true, tiktok: true },
+        publishNow: true,
+      }),
+    });
+    assert.equal(postRes.status, 201);
+    const { post } = await postRes.json();
+    assert.equal(post.status, 'sent');
+    assert.equal(post.mediaUrl, upData.mediaUrl);
+
+    // Telegram received binary buffer upload
+    assert.equal(tgPhotoCalls.length, 1);
+    assert.equal(tgPhotoCalls[0].chatId, '@kalambaz_ir');
+    assert.ok('buffer' in tgPhotoCalls[0].photo);
+
+    // n8n received full payload with public absolute mediaUrl and platforms
+    assert.equal(n8nCalls.length, 1);
+    assert.equal(n8nCalls[0].secret, 'super-secret-123');
+    assert.deepEqual(n8nCalls[0].payload.platforms, ['instagram', 'tiktok']);
+    assert.equal(n8nCalls[0].payload.mediaUrl, `https://kalambaz.ir${upData.mediaUrl}`);
+
+    // 5. Public RSS 2.0 XML feed includes escaped title and <enclosure> / <media:content>
+    const rssRes = await fetch(`${baseUrl}/api/social/rss`);
+    assert.equal(rssRes.status, 200);
+    assert.match(rssRes.headers.get('content-type') || '', /application\/rss\+xml/);
+    const xml = await rssRes.text();
+    assert.ok(xml.includes('<rss version="2.0"'));
+    assert.ok(xml.includes('&lt;امروز&gt; &amp; فردا'));
+    assert.ok(xml.includes(`<enclosure url="https://kalambaz.ir${upData.mediaUrl}"`));
+    assert.ok(xml.includes(`<media:content url="https://kalambaz.ir${upData.mediaUrl}"`));
+
+    // Verify helper directly too
+    const directXml = buildSocialRssXml([post], 'https://kalambaz.ir');
+    assert.ok(directXml.includes('kalambaz-post-'));
+  } finally {
+    await close();
+    db.close();
+    fs.rmSync(tmpMediaDir, { recursive: true, force: true });
+  }
+});
+

@@ -249,6 +249,61 @@ export async function publishTelegramPost(
   }
 }
 
+export type TelegramPhotoInput =
+  | { url: string }
+  | { buffer: Buffer; mimeType: string; filename: string };
+
+export async function publishTelegramPhoto(
+  botToken: string,
+  chatId: string,
+  caption: string,
+  photo: TelegramPhotoInput
+): Promise<void> {
+  const safeCaption = Array.from(caption).slice(0, 1024).join('');
+  let response: Response;
+  try {
+    if ('buffer' in photo) {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      if (safeCaption) form.append('caption', safeCaption);
+      const blob = new Blob([new Uint8Array(photo.buffer)], { type: photo.mimeType });
+      form.append('photo', blob, photo.filename);
+      response = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(25000),
+      });
+    } else {
+      response = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          photo: photo.url,
+          ...(safeCaption ? { caption: safeCaption } : {}),
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+    }
+  } catch {
+    throw new Error('Telegram photo request did not return a confirmed response.');
+  }
+
+  let result: { ok?: boolean; description?: string } = {};
+  try {
+    result = (await response.json()) as { ok?: boolean; description?: string };
+  } catch {
+    throw new Error(`Telegram returned an invalid photo response (HTTP ${response.status}).`);
+  }
+  if (!response.ok || result.ok !== true) {
+    const desc =
+      typeof result.description === 'string' && result.description.length > 0
+        ? ` — ${result.description.slice(0, 120)}`
+        : '';
+    throw new Error(`Telegram rejected the photo (HTTP ${response.status}${desc}).`);
+  }
+}
+
 export async function publishXPost(
   config: Pick<SocialPostConfig, 'xApiKey' | 'xApiSecret' | 'xAccessToken' | 'xAccessTokenSecret'>,
   text: string

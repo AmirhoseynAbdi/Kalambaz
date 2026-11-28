@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant mobile-landscape (@media (max-height: 520px) and (orientation: landscape) and (max-width: 1023px));
+
 @layer base {
   :root {
     --cabbage-green-deep: #14532d;
@@ -171,4 +173,26 @@
   background: #16a34a;
 }
 
-
+/* Mobile landscape responsive tile sizing for side-by-side split layout */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 1023px) {
+  .kalambaz-board-tile {
+    width: clamp(
+      26px,
+      min(
+        calc((44vw - 96px) / var(--word-len, 5)),
+        calc((100dvh - 82px) / var(--max-guesses, 6))
+      ),
+      var(--landscape-max-tile, 46px)
+    ) !important;
+    height: clamp(
+      26px,
+      min(
+        calc((44vw - 96px) / var(--word-len, 5)),
+        calc((100dvh - 82px) / var(--max-guesses, 6))
+      ),
+      var(--landscape-max-tile, 46px)
+    ) !important;
+    font-size: 1rem !important;
+    border-radius: 0.55rem !important;
+  }
+}
