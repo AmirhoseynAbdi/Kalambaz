@@ -373,7 +373,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               : 'border-emerald-950/8 text-[#166534]'
           }`}
         >
-          کلمباز (Kalabaz) - نگارش ۲.۰ • بازی روزانه کلمات کلمی
+          کلمباز - نگارش ۲.۰ • بازی روزانه کلمات کلمی
         </div>
       </div>
     </div>
