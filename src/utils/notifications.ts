@@ -2,11 +2,124 @@ import { getSessionToken } from './api';
 
 export type NotificationPermissionState = 'default' | 'granted' | 'denied' | 'unsupported';
 export type NotificationAutoTrigger = 'first_win' | 'first_login';
+export type NotificationMood = 'fire' | 'amber' | 'toxic' | 'ice' | 'chaos';
+
+export interface RageBaitNotificationTemplate {
+  mood: NotificationMood;
+  title: string;
+  body: string;
+}
+
+export interface RenderedRageBaitNotification {
+  index: number;
+  mood: NotificationMood;
+  iconPath: string;
+  title: string;
+  body: string;
+}
 
 const NOTIF_ENABLED_KEY = 'kalabaz_notifications_enabled_v1';
 const NOTIF_OPTED_OUT_KEY = 'kalabaz_notifications_opted_out_v1';
 const LAST_NOTIFIED_DATE_KEY = 'kalabaz_last_notified_date_v1';
+const LAST_NOTIF_INDEX_KEY = 'kalabaz_last_notif_idx_v1';
 const AUTO_PROMPT_PREFIX = 'kalabaz_notif_auto_prompted_';
+const SW_META_CACHE_NAME = 'kalambaz-notif-meta-v1';
+const SW_PROFILE_CACHE_URL = '/_kalambaz_notif_profile';
+
+export const NOTIFICATION_MOOD_ICON_PATHS: Record<NotificationMood, string> = {
+  fire: '/notif-icon-fire.png',
+  amber: '/notif-icon-amber.png',
+  toxic: '/notif-icon-toxic.png',
+  ice: '/notif-icon-ice.png',
+  chaos: '/notif-icon-chaos.png',
+};
+
+/**
+ * Short, punchy Duolingo-style Persian rage-bait notification pool.
+ * Uses `{name}` for the player's username (falls back cleanly to «رفیق» for guests)
+ * and pairs each mood with its own vibrant colored Kalambaz broccoli icon.
+ */
+export const RAGE_BAIT_NOTIFICATIONS: readonly RageBaitNotificationTemplate[] = [
+  { mood: 'fire', title: '🔥 {name}، کم آوردی؟', body: 'کلمه امروز سخته، فکر نکنم از پسش بربیای... 😏' },
+  { mood: 'amber', title: '⏰ استریکت داره میپره {name}!', body: 'دو دقیقه وقت نداری یا میترسی ببازی؟' },
+  { mood: 'chaos', title: '👀 بقیه حل کردن {name}...', body: 'فقط تو موندی! کلمه امروز رو ببین.' },
+  { mood: 'toxic', title: '🥦 {name}، مغزت خاموش شده؟', body: 'کلمه امروز ۲ ثانیه کار داره، بیا ثابت کن.' },
+  { mood: 'ice', title: '🥶 استریک {name} یخ زد!', body: 'یه روز نیای همه زحمتات میپره ها...' },
+  { mood: 'fire', title: '😤 {name}، قهر کردی؟', body: 'دیروز که خیلی ادعات میشد، پس کجایی؟' },
+  { mood: 'chaos', title: '😈 شرط میبندم نمیتونی {name}!', body: 'کلمه ۵ حرفی امروز اشکتو درمیاره.' },
+  { mood: 'amber', title: '🚨 اخطار به {name}!', body: 'بروکلی کلمباز از دستت شاکی شده. بیا یه دست بزن.' },
+  { mood: 'toxic', title: '🤭 {name}، جا زدی؟', body: 'همه دارن رکورد میزنن، تو هنوز نیومدی!' },
+  { mood: 'ice', title: '💔 {name}، ما رو یادت رفت...', body: 'کلمباز تنها مونده. فقط یه کلمه حدس بزن!' },
+  { mood: 'fire', title: '🔥 {name}، اینو حل کن ببینم!', body: '۹۰٪ امروز تو ۶ حرفی گیر کردن، تو چی؟' },
+  { mood: 'chaos', title: '⚡ {name}، وقت کمه!', body: 'رقیبات ازت جلو زدن، جدول منتظرته.' },
+  { mood: 'amber', title: '👀 {name}، هنوز اسکرول میکنی؟', body: 'به جای گوشی‌گردی الکی، کلمه امروزو بزن!' },
+  { mood: 'toxic', title: '🧠 {name}، لغت‌هات تموم شد؟', body: 'بیا ببینیم امروز تو چند حدس میبازی 😜' },
+  { mood: 'ice', title: '⏳ آخرین اخطار به {name}!', body: 'نصف روز رفت و هنوز یه دونه هم حل نکردی!' },
+];
+
+/**
+ * Pure helper: pick a random short Persian rage-bait notification, interpolate username,
+ * avoid repeating the immediately previous notification index, and attach its colored mood icon.
+ */
+export function pickRandomRageBaitNotification(
+  username?: string | null,
+  lastIndex?: number | null,
+  rng: () => number = Math.random
+): RenderedRageBaitNotification {
+  const count = RAGE_BAIT_NOTIFICATIONS.length;
+  const cleanName = typeof username === 'string' && username.trim() ? username.trim() : 'رفیق';
+
+  let idx = Math.floor(Math.max(0, Math.min(0.999999, rng())) * count);
+  if (count > 1 && typeof lastIndex === 'number' && idx === lastIndex) {
+    idx = (idx + 1) % count;
+  }
+
+  const chosen = RAGE_BAIT_NOTIFICATIONS[idx] || RAGE_BAIT_NOTIFICATIONS[0];
+  return {
+    index: idx,
+    mood: chosen.mood,
+    iconPath: NOTIFICATION_MOOD_ICON_PATHS[chosen.mood] || '/icon-192.png',
+    title: chosen.title.replace(/\{name\}/g, cleanName),
+    body: chosen.body.replace(/\{name\}/g, cleanName),
+  };
+}
+
+/**
+ * Persist the active player's username into a lightweight Cache API entry shared with
+ * the Service Worker so background Web Push wakeups can personalize rage-bait notifications
+ * even when Chrome/PWA is completely closed.
+ */
+export async function syncNotificationProfileToSw(username?: string | null): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cleanName = typeof username === 'string' && username.trim() ? username.trim() : '';
+    const cache = await window.caches.open(SW_META_CACHE_NAME);
+    let existingLastIndex: number | null = null;
+    try {
+      const prevRes = await cache.match(SW_PROFILE_CACHE_URL);
+      if (prevRes) {
+        const prevData = await prevRes.json();
+        if (typeof prevData?.lastIndex === 'number') {
+          existingLastIndex = prevData.lastIndex;
+        }
+      }
+    } catch {}
+
+    await cache.put(
+      SW_PROFILE_CACHE_URL,
+      new Response(
+        JSON.stringify({
+          username: cleanName,
+          lastIndex: existingLastIndex,
+          updatedAt: Date.now(),
+        }),
+        {
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        }
+      )
+    );
+  } catch {}
+}
 
 /**
  * Pure helper: determine whether push notifications should automatically activate
@@ -280,26 +393,49 @@ export async function unsubscribeFromWebPush(): Promise<void> {
 }
 
 /**
+ * Pure helper: build NotificationOptions with absolute colored mood icon & monochrome badge URLs
+ * so desktop browsers and Android Chrome reliably display the Kalambaz broccoli icon.
+ */
+export function buildNotificationOptions(
+  body: string,
+  tag = 'kalambaz-daily',
+  origin?: string,
+  iconPath = '/icon-192.png'
+): NotificationOptions {
+  const baseOrigin =
+    origin || (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
+  const safeIconPath =
+    typeof iconPath === 'string' && iconPath.startsWith('/') && !iconPath.startsWith('//')
+      ? iconPath
+      : '/icon-192.png';
+  const resolveAsset = (assetPath: string) =>
+    baseOrigin ? `${baseOrigin.replace(/\/+$/, '')}${assetPath}` : assetPath;
+
+  return {
+    body,
+    icon: resolveAsset(safeIconPath),
+    badge: resolveAsset('/notification-badge-96.png'),
+    dir: 'rtl',
+    lang: 'fa-IR',
+    tag,
+  };
+}
+
+/**
  * Display a browser/PWA notification using ServiceWorkerRegistration when available
  * (required on Android Chrome), falling back to window.Notification on desktop.
  */
 export async function showKalabazNotification(
   title: string,
   body: string,
-  tag = 'kalambaz-daily'
+  tag = 'kalambaz-daily',
+  iconPath = '/icon-192.png'
 ): Promise<boolean> {
   if (getBrowserNotificationPermission() !== 'granted') {
     return false;
   }
 
-  const options: NotificationOptions = {
-    body,
-    icon: '/icon-192.png',
-    badge: '/favicon-96x96.png',
-    dir: 'rtl',
-    lang: 'fa-IR',
-    tag,
-  };
+  const options = buildNotificationOptions(body, tag, undefined, iconPath);
 
   try {
     if ('serviceWorker' in navigator) {
@@ -322,10 +458,35 @@ export async function showKalabazNotification(
 }
 
 /**
+ * Pick and display a randomized short Persian rage-bait notification personalized
+ * with the player's username and a matching Duolingo-style colored mood icon.
+ */
+export async function showDailyRageBaitNotification(
+  username?: string | null,
+  tag = 'kalambaz-daily'
+): Promise<boolean> {
+  let lastIndex: number | null = null;
+  try {
+    const raw = localStorage.getItem(LAST_NOTIF_INDEX_KEY);
+    if (raw !== null && /^\d+$/.test(raw)) {
+      lastIndex = Number(raw);
+    }
+  } catch {}
+
+  const picked = pickRandomRageBaitNotification(username, lastIndex);
+  try {
+    localStorage.setItem(LAST_NOTIF_INDEX_KEY, String(picked.index));
+  } catch {}
+
+  return showKalabazNotification(picked.title, picked.body, tag, picked.iconPath);
+}
+
+/**
  * Request notification permission, subscribe to real Web Push on the backend, and send a confirmation notification.
  */
 export async function requestAndEnableNotifications(options?: {
   silentWelcome?: boolean;
+  username?: string | null;
 }): Promise<{
   ok: boolean;
   permission: NotificationPermissionState;
@@ -347,12 +508,18 @@ export async function requestAndEnableNotifications(options?: {
   if (permission === 'granted') {
     setNotificationsOptedOut(false);
     setDailyNotificationEnabled(true);
+    void syncNotificationProfileToSw(options?.username);
     const pushSubscribed = await subscribeToWebPush();
     if (!options?.silentWelcome) {
+      const cleanName =
+        typeof options?.username === 'string' && options.username.trim()
+          ? options.username.trim()
+          : 'رفیق';
       await showKalabazNotification(
-        '🥦 اعلان روزانه کلمباز فعال شد!',
-        'هر روز با انتشار کلمات جدید ۴، ۵ و ۶ حرفی حتی هنگام بسته بودن مرورگر به شما یادآوری می‌کنیم.',
-        'kalambaz-welcome'
+        `🥦 حواسم بهت هست ${cleanName}!`,
+        'اعلان کلمباز روشن شد؛ یادت بره بازی کنی سراغت میام 😈',
+        'kalambaz-welcome',
+        NOTIFICATION_MOOD_ICON_PATHS.toxic
       );
     }
     return { ok: true, permission: 'granted', pushSubscribed };
@@ -367,7 +534,8 @@ export async function requestAndEnableNotifications(options?: {
  * Respects explicit user opt-out in Settings and avoids repeating the browser prompt for the same trigger.
  */
 export async function autoEnableNotificationsOnMilestone(
-  trigger: NotificationAutoTrigger
+  trigger: NotificationAutoTrigger,
+  username?: string | null
 ): Promise<{
   attempted: boolean;
   ok: boolean;
@@ -397,6 +565,7 @@ export async function autoEnableNotificationsOnMilestone(
 
   const res = await requestAndEnableNotifications({
     silentWelcome: permission === 'granted',
+    username,
   });
   return { attempted: true, ...res };
 }

@@ -15,6 +15,7 @@ import {
   type VapidKeyPair,
   sendWebPushWakeup,
 } from './webPush.ts';
+import { getDailyPlaylistIndex } from '../game/dailyWordPlaylist.ts';
 
 interface DailyWordEntry {
   id?: string;
@@ -74,19 +75,9 @@ function getDailyWordServer(dateStr: string, length: 4 | 5 | 6): { id: string; w
       word: length === 4 ? 'واژه' : length === 5 ? 'باران' : 'خورشید',
     };
   }
-  let hash = 2166136261;
-  const seedKey = `kalabaz_daily_${dateStr}_${prefix}`;
-  for (let i = 0; i < seedKey.length; i++) {
-    hash ^= seedKey.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const positiveHash = Math.abs(hash);
-  const counterNum = (positiveHash % cleanList.length) + 1;
-  const targetId = `${prefix}${counterNum}`;
-  const matched = cleanList.find((w) => w.id === targetId);
-  if (matched) return { id: matched.id || targetId, word: matched.word };
-  const fallback = cleanList[counterNum - 1] || cleanList[0];
-  return { id: fallback.id || targetId, word: fallback.word };
+  const { index } = getDailyPlaylistIndex(dateStr, length, cleanList.length);
+  const picked = cleanList[index] || cleanList[0];
+  return { id: picked.id || `${prefix}${index + 1}`, word: picked.word };
 }
 
 export interface SiteAnnouncementRecord {

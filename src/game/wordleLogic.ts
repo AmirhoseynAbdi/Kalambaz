@@ -1,4 +1,5 @@
 import { WordEntry, EvaluationResult, PlayerStats } from '../types';
+import { getDailyPlaylistIndex } from './dailyWordPlaylist';
 
 /**
  * Normalizes Persian string (unifies Arabic/Persian variants like ك/ی, removes zero-width characters)
@@ -436,8 +437,8 @@ const normalizedListCache = new WeakMap<object, WordEntry[]>();
 
 /**
  * Selects a deterministic daily 4-letter, 5-letter, or 6-letter word based on date and length
- * using its counter ID ("four1".."fourN", "five1".."fiveN", "six1".."sixN") so it is identical
- * for all users on the same calendar day (like Wordle).
+ * using a shuffled-playlist cycle so every word in the list appears once before reshuffling,
+ * and it is identical for all users on the same calendar day.
  */
 export function getDailyWord(
   dateStr: string,
@@ -465,27 +466,11 @@ export function getDailyWord(
     };
   }
 
-  // Deterministic hash from YYYY-MM-DD and word length prefix ("four", "five", "six")
-  let hash = 2166136261;
-  const seedKey = `kalabaz_daily_${dateStr}_${prefix}`;
-  for (let i = 0; i < seedKey.length; i++) {
-    hash ^= seedKey.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
-  const positiveHash = Math.abs(hash);
-  const counterNum = (positiveHash % cleanList.length) + 1;
-  const targetId = `${prefix}${counterNum}`;
-
-  const matchedById = cleanList.find((w) => w.id === targetId);
-  if (matchedById) {
-    return { id: matchedById.id, word: matchedById.word };
-  }
-
-  const fallback = cleanList[counterNum - 1] || cleanList[0];
+  const { index } = getDailyPlaylistIndex(dateStr, length, cleanList.length);
+  const picked = cleanList[index] || cleanList[0];
   return {
-    id: fallback.id || targetId,
-    word: fallback.word,
+    id: picked.id || `${prefix}${index + 1}`,
+    word: picked.word,
   };
 }
 

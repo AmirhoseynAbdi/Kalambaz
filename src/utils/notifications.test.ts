@@ -5,6 +5,10 @@ import {
   getNotificationStatusLabel,
   shouldAutoEnableNotificationsOnTrigger,
   shouldShowStatsNotificationCta,
+  buildNotificationOptions,
+  pickRandomRageBaitNotification,
+  RAGE_BAIT_NOTIFICATIONS,
+  NOTIFICATION_MOOD_ICON_PATHS,
 } from './notifications';
 
 test('shouldTriggerDailyNotification triggers only when enabled, granted, unsolved, and not yet notified today', () => {
@@ -215,3 +219,45 @@ test('shouldShowStatsNotificationCta shows CTA after 1 win or login only when no
     false
   );
 });
+
+test('buildNotificationOptions sets absolute colored mood icon and monochrome badge URLs', () => {
+  const opts = buildNotificationOptions(
+    'کلمه جدید آماده است',
+    'kalambaz-test',
+    'https://kalambaz.ir/',
+    NOTIFICATION_MOOD_ICON_PATHS.fire
+  );
+  assert.equal(opts.icon, 'https://kalambaz.ir/notif-icon-fire.png');
+  assert.equal(opts.badge, 'https://kalambaz.ir/notification-badge-96.png');
+  assert.equal(opts.dir, 'rtl');
+  assert.equal(opts.lang, 'fa-IR');
+  assert.equal(opts.tag, 'kalambaz-test');
+  assert.equal(opts.body, 'کلمه جدید آماده است');
+});
+
+test('pickRandomRageBaitNotification personalizes username, falls back for guests, rotates moods, and avoids repeating lastIndex', () => {
+  assert.equal(RAGE_BAIT_NOTIFICATIONS.length >= 12, true);
+
+  // Covers all 5 distinct Duolingo-style mood colors
+  const moods = new Set(RAGE_BAIT_NOTIFICATIONS.map((item) => item.mood));
+  assert.deepEqual([...moods].sort(), ['amber', 'chaos', 'fire', 'ice', 'toxic']);
+
+  // Personalizes username cleanly with no leftover {name} tokens
+  const pickedUser = pickRandomRageBaitNotification('امیرحسین', null, () => 0);
+  assert.equal(pickedUser.index, 0);
+  assert.equal(pickedUser.iconPath, '/notif-icon-fire.png');
+  assert.equal(pickedUser.title.includes('امیرحسین'), true);
+  assert.equal(pickedUser.title.includes('{name}'), false);
+  assert.equal(pickedUser.body.includes('{name}'), false);
+
+  // Guest fallback uses رفیق
+  const pickedGuest = pickRandomRageBaitNotification(null, null, () => 0);
+  assert.equal(pickedGuest.title.includes('رفیق'), true);
+
+  // Avoids immediate repeat when rng hits lastIndex
+  const nextPicked = pickRandomRageBaitNotification('امیرحسین', 0, () => 0);
+  assert.notEqual(nextPicked.index, 0);
+  assert.equal(nextPicked.iconPath.startsWith('/notif-icon-'), true);
+});
+
+

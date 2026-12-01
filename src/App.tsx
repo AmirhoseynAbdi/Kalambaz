@@ -61,7 +61,8 @@ import {
   shouldTriggerDailyNotification,
   requestAndEnableNotifications,
   autoEnableNotificationsOnMilestone,
-  showKalabazNotification,
+  showDailyRageBaitNotification,
+  syncNotificationProfileToSw,
   unsubscribeFromWebPush,
   syncExistingPushSubscription,
 } from './utils/notifications';
@@ -350,6 +351,11 @@ export default function App() {
     } catch {}
   }, [settings]);
 
+  // Keep the Service Worker's cached notification profile synced with the signed-in username
+  useEffect(() => {
+    void syncNotificationProfileToSw(currentAccount?.username || null);
+  }, [currentAccount?.username]);
+
   // Trigger a daily browser/PWA reminder notification when enabled and a new day's puzzle is unsolved
   useEffect(() => {
     const checkAndNotify = () => {
@@ -369,17 +375,14 @@ export default function App() {
         })
       ) {
         markDateNotified(latestDateKey);
-        showKalabazNotification(
-          '🥦 کلمه جدید امروز کلمباز آماده است!',
-          'معماهای ۴، ۵ و ۶ حرفی امروز منتشر شدند — وارد شوید و استریک خود را حفظ کنید!'
-        ).catch(() => {});
+        showDailyRageBaitNotification(currentAccount?.username, 'kalambaz-daily').catch(() => {});
       }
     };
 
     checkAndNotify();
     const timer = window.setInterval(checkAndNotify, 60_000);
     return () => window.clearInterval(timer);
-  }, [notificationsEnabled, gameStates]);
+  }, [notificationsEnabled, gameStates, currentAccount?.username]);
 
   // Apply account data to local states
   const applyAccountState = useCallback(
@@ -658,7 +661,9 @@ export default function App() {
 
   // Enable daily puzzle notifications
   const handleEnableNotifications = useCallback(async () => {
-    const res = await requestAndEnableNotifications();
+    const res = await requestAndEnableNotifications({
+      username: currentAccount?.username || null,
+    });
     setNotificationPermission(res.permission);
     if (res.ok) {
       setNotificationsEnabled(true);
@@ -670,7 +675,7 @@ export default function App() {
     } else if (res.permission === 'unsupported') {
       showToast('مرورگر فعلی شما از اعلان پشتیبانی نمی‌کند.');
     }
-  }, [showToast]);
+  }, [showToast, currentAccount?.username]);
 
   // Toggle daily notifications from Settings
   const handleToggleNotifications = useCallback(async () => {
@@ -689,24 +694,25 @@ export default function App() {
     await handleEnableNotifications();
   }, [notificationPermission, notificationsEnabled, handleEnableNotifications, showToast]);
 
-  // Send a test notification right away
+  // Send a test notification right away (uses a random colored rage-bait notification with username)
   const handleSendTestNotification = useCallback(async () => {
-    const sent = await showKalabazNotification(
-      '🥦 یادآور آزمایشی کلمباز',
-      'عالی! اعلان‌های روزانه کلمباز روی دستگاه شما به درستی کار می‌کنند.',
-      'kalambaz-test'
+    const sent = await showDailyRageBaitNotification(
+      currentAccount?.username || null,
+      `kalambaz-test-${Date.now()}`
     );
     if (sent) {
       showToast('اعلان آزمایشی ارسال شد! 🔔');
     } else {
       showToast('امکان نمایش اعلان وجود ندارد؛ تنظیمات اعلان گوشی را بررسی کنید.');
     }
-  }, [showToast]);
+  }, [showToast, currentAccount?.username]);
 
   // Automatically turn on push notifications after 1st win or 1st login (respects user opt-out)
   const handleAutoEnableNotifications = useCallback(
-    async (trigger: NotificationAutoTrigger) => {
-      const res = await autoEnableNotificationsOnMilestone(trigger);
+    async (trigger: NotificationAutoTrigger, usernameOverride?: string | null) => {
+      const activeName =
+        usernameOverride !== undefined ? usernameOverride : currentAccount?.username || null;
+      const res = await autoEnableNotificationsOnMilestone(trigger, activeName);
       setNotificationPermission(res.permission);
       if (res.ok) {
         setNotificationsEnabled(true);
@@ -718,16 +724,17 @@ export default function App() {
         setNotificationsEnabled(false);
       }
     },
-    [showToast]
+    [showToast, currentAccount?.username]
   );
 
   // Handle Login / Signup
   const handleLoginSuccess = (account: UserAccount) => {
     const wasFirstWinPrompt = loginPromptReason === 'first_win';
     applyAccountState(account);
+    void syncNotificationProfileToSw(account.username);
     syncExistingPushSubscription().catch(() => {});
     // Automatically enable push notifications on first login so daily reminders work for everyone
-    void handleAutoEnableNotifications('first_login');
+    void handleAutoEnableNotifications('first_login', account.username);
     setLoginPromptReason('default');
     showToast(`خوش آمدید، ${account.username}! استریک و امتیاز شما ذخیره شد.`);
     if (wasFirstWinPrompt) {

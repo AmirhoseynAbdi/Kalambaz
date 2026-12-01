@@ -235,3 +235,77 @@ test('Orthography check: مسئله, رئیس, پنگوئن are properly spelled
   assert.equal(e5.includes('مسیله'), false);
   assert.equal(e6.includes('پنگوئن'), true);
 });
+
+function addDaysIso(baseIso: string, offsetDays: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+test('getDailyWord plays every word in a shuffled playlist once per cycle, then purely reshuffles for the next cycle', () => {
+  for (const len of [4, 5, 6] as const) {
+    const list = DAILY_WORDS[len];
+    const n = list.length;
+
+    // Cycle 0: all N days from 2026-01-01 .. 2026-01-01 + (N - 1) must yield N unique words
+    const cycle0Words: string[] = [];
+    const cycle0Set = new Set<string>();
+    for (let day = 0; day < n; day++) {
+      const dateStr = addDaysIso('2026-01-01', day);
+      const picked = getDailyWord(dateStr, len, list);
+      assert.equal(
+        cycle0Set.has(picked.word),
+        false,
+        `Duplicate word "${picked.word}" found within cycle 0 for length ${len} at day ${day}`
+      );
+      cycle0Set.add(picked.word);
+      cycle0Words.push(picked.word);
+    }
+    assert.equal(cycle0Set.size, n);
+
+    // Cycle 1: once finished, next N days also yield all N unique words in a freshly randomized order
+    const cycle1Words: string[] = [];
+    const cycle1Set = new Set<string>();
+    for (let day = n; day < 2 * n; day++) {
+      const dateStr = addDaysIso('2026-01-01', day);
+      const picked = getDailyWord(dateStr, len, list);
+      assert.equal(
+        cycle1Set.has(picked.word),
+        false,
+        `Duplicate word "${picked.word}" found within cycle 1 for length ${len} at day ${day}`
+      );
+      cycle1Set.add(picked.word);
+      cycle1Words.push(picked.word);
+    }
+    assert.equal(cycle1Set.size, n);
+
+    // Cycle 1 order must differ from Cycle 0 (freshly reshuffled)
+    assert.notDeepEqual(cycle0Words, cycle1Words);
+
+    // Determinism check: calling getDailyWord again returns the exact same word
+    assert.deepEqual(
+      getDailyWord('2026-12-01', len, list),
+      getDailyWord('2026-12-01', len, list)
+    );
+  }
+});
+
+test('getDailyWord exhausts every word per cycle on small lists before reshuffling', () => {
+  const threeWords: WordEntry[] = [
+    { id: 'four1', word: 'بهار' },
+    { id: 'four2', word: 'کتاب' },
+    { id: 'four3', word: 'دریا' },
+  ];
+  for (let cycle = 0; cycle < 4; cycle++) {
+    const seen = new Set<string>();
+    for (let pos = 0; pos < 3; pos++) {
+      const picked = getDailyWord(addDaysIso('2026-01-01', cycle * 3 + pos), 4, threeWords);
+      seen.add(picked.word);
+    }
+    assert.equal(seen.size, 3);
+  }
+});
+
