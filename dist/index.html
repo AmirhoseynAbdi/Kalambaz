@@ -47,10 +47,33 @@
         "@context": "https://schema.org",
         "@graph": [
           {
+            "@type": "Organization",
+            "@id": "https://kalambaz.ir/#organization",
+            "name": "کلمباز",
+            "alternateName": ["Kalambaz", "کلمباز"],
+            "url": "https://kalambaz.ir/",
+            "logo": {
+              "@type": "ImageObject",
+              "@id": "https://kalambaz.ir/#logo",
+              "url": "https://kalambaz.ir/icon-512.png",
+              "contentUrl": "https://kalambaz.ir/icon-512.png",
+              "width": 512,
+              "height": 512,
+              "caption": "کلمباز"
+            },
+            "image": { "@id": "https://kalambaz.ir/#logo" },
+            "sameAs": [
+              "https://instagram.com/kalambaz_ir",
+              "https://t.me/kalambaz_ir",
+              "https://x.com/Kalambaz_ir"
+            ]
+          },
+          {
             "@type": "WebSite",
             "@id": "https://kalambaz.ir/#website",
             "url": "https://kalambaz.ir/",
             "name": "کلمباز | بازی کلمه و ووردل فارسی",
+            "publisher": { "@id": "https://kalambaz.ir/#organization" },
             "alternateName": [
               "کلمه بازی کلمباز",
               "بازی کلمه کلمباز",
@@ -139,8 +162,9 @@
       }
     </script>
 
-    <!-- Site Favicons & App Icons -->
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <!-- Site Favicons & App Icons (multiples of 48px for Google Search & PWA) -->
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
@@ -149,7 +173,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&family=Lalezar&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="/assets/index-C5OCYPxf.js"></script>
+    <script type="module" crossorigin src="/assets/index-BTIMGmAd.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/dict-daily-Ccv5jP2y.js">
     <link rel="modulepreload" crossorigin href="/assets/dict-eligible-4-1pPLVXah.js">
     <link rel="modulepreload" crossorigin href="/assets/dict-eligible-5-DPMhpTxf.js">
