@@ -28,6 +28,7 @@ import {
   AdminUserRecord,
   DailyWordRow,
   SiteAnnouncement,
+  UpdateAnnouncementRecord,
   SocialChannelReadiness,
   adminApi,
 } from '../../utils/adminApi';
@@ -94,6 +95,8 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
   const [pushStats, setPushStats] = useState<AdminPushStats | null>(null);
   const [referrals, setReferrals] = useState<AdminReferralsData | null>(null);
   const [announcement, setAnnouncement] = useState<SiteAnnouncement | null>(null);
+  const [updateAnnouncement, setUpdateAnnouncement] =
+    useState<UpdateAnnouncementRecord | null>(null);
 
   const t = ADMIN_I18N[lang];
 
@@ -142,6 +145,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
           setOverview(data);
           setSocialChannels(data.channels);
           setAnnouncement(data.announcement);
+          if (data.updateAnnouncement) {
+            setUpdateAnnouncement(data.updateAnnouncement);
+          }
         } else if (section === 'users') {
           const [uRes, ovRes] = await Promise.all([
             adminApi.getUsers(token),
@@ -167,8 +173,12 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
           const res = await adminApi.getReferrals(token);
           setReferrals(res);
         } else if (section === 'announcement') {
-          const res = await adminApi.getAnnouncement(token);
+          const [res, updRes] = await Promise.all([
+            adminApi.getAnnouncement(token),
+            adminApi.getUpdateAnnouncement(token),
+          ]);
           setAnnouncement(res.announcement);
+          setUpdateAnnouncement(updRes.updateAnnouncement);
         }
       } catch (err: any) {
         if (err?.status === 401) {
@@ -696,12 +706,19 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
             <AnnouncementsModule
               token={adminToken}
               initial={announcement}
+              initialUpdate={updateAnnouncement}
               darkMode={darkMode}
               lang={lang}
               t={t}
               onSaved={(next) => {
                 setAnnouncement(next);
                 setOverview((prev) => (prev ? { ...prev, announcement: next } : prev));
+              }}
+              onUpdateSaved={(next) => {
+                setUpdateAnnouncement(next);
+                setOverview((prev) =>
+                  prev ? { ...prev, updateAnnouncement: next } : prev
+                );
               }}
               onNotify={showToast}
             />

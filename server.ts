@@ -28,6 +28,10 @@ import {
   registerAdminRoutes,
 } from './src/server/adminRoutes.ts';
 import {
+  ensureFriendSchema,
+  registerFriendRoutes,
+} from './src/server/friendRoutes.ts';
+import {
   type PersianWordDefinition,
   validateDictionaryWord,
   parseWiktionaryExtract,
@@ -99,6 +103,7 @@ db.exec(`
 `);
 ensureSocialPostSchema(db);
 ensureAdminSchema(db);
+ensureFriendSchema(db);
 
 function getOrCreateServerVapidKeys(): VapidKeyPair {
   const subject = (process.env.VAPID_SUBJECT || 'mailto:justhawkstuff@gmail.com').trim();
@@ -756,6 +761,9 @@ async function startServer() {
     verifyPassword,
     getOrCreateVapidKeys: getOrCreateServerVapidKeys,
     mediaDir: socialMediaDir,
+  });
+  registerFriendRoutes(app, db, {
+    getOrCreateVapidKeys: getOrCreateServerVapidKeys,
   });
 
   // Vite middleware in development, static dist in production

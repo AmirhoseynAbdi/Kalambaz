@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   User,
   Lock,
   KeyRound,
   UserPlus,
   LogIn,
+  LogOut,
   X,
   AlertCircle,
   Loader2,
@@ -12,11 +13,30 @@ import {
   Share2,
   Sparkles,
   Gift,
+  Users,
+  Search,
+  Check,
+  UserMinus,
+  Clock,
 } from 'lucide-react';
-import { UserAccount, PlayerStats, DailyGameState } from '../../types';
-import { apiLogin, apiSignup } from '../../utils/api';
+import {
+  UserAccount,
+  PlayerStats,
+  DailyGameState,
+  FriendSearchResult,
+  FriendsSummaryResponse,
+} from '../../types';
+import {
+  apiLogin,
+  apiSignup,
+  apiSearchFriends,
+  apiSendFriendRequest,
+  apiRespondFriendRequest,
+  apiRemoveFriend,
+} from '../../utils/api';
 import { REFERRAL_REWARD_POINTS } from '../../utils/referral';
 import { ReferralCard } from '../ReferralCard';
+import { FriendStreaksList } from '../FriendStreaksList';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -33,6 +53,13 @@ interface LoginModalProps {
   referralPointsEarned?: number;
   onNotify?: (msg: string) => void;
   onReferralConsumed?: () => void;
+  initialProfileTab?: 'friends' | 'streaks';
+  friendsSummary?: FriendsSummaryResponse | null;
+  friendsLoading?: boolean;
+  nudgingTarget?: string | null;
+  onRefreshFriends?: () => Promise<void> | void;
+  onNudgeFriend?: (username: string) => void;
+  onNudgeAll?: () => void;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -50,36 +77,96 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   referralPointsEarned = 0,
   onNotify,
   onReferralConsumed,
+  initialProfileTab = 'friends',
+  friendsSummary = null,
+  friendsLoading = false,
+  nudgingTarget = null,
+  onRefreshFriends,
+  onNudgeFriend,
+  onNudgeAll,
 }) => {
   const shouldDefaultSignup =
     promptReason === 'first_win' || (!currentUsername && Boolean(pendingReferrer));
-  const [tab, setTab] = useState<'login' | 'signup'>(
+  const [authTab, setAuthTab] = useState<'login' | 'signup'>(
     shouldDefaultSignup ? 'signup' : 'login'
   );
+  const [profileTab, setProfileTab] = useState<'friends' | 'streaks'>(initialProfileTab);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Default to Sign Up tab when prompting right after the first solved puzzle or via referral link
+  // Friends search & mutation states (when logged in)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<FriendSearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [busyUser, setBusyUser] = useState<string | null>(null);
+  const searchSeqRef = useRef(0);
+
+  // Sync active tab when modal opens
   useEffect(() => {
     if (isOpen) {
-      setTab(
+      setAuthTab(
         promptReason === 'first_win' || (!currentUsername && Boolean(pendingReferrer))
           ? 'signup'
           : 'login'
       );
+      setProfileTab(initialProfileTab);
       setErrorMessage('');
+      setSearchError('');
+      if (currentUsername) {
+        void onRefreshFriends?.();
+      }
+    } else {
+      setSearchQuery('');
+      setSearchResults([]);
+      setSearchError('');
     }
-  }, [isOpen, promptReason, currentUsername, pendingReferrer]);
+  }, [isOpen, promptReason, currentUsername, pendingReferrer, initialProfileTab]);
+
+  // Debounced player search by name in Friends tab
+  useEffect(() => {
+    if (!isOpen || !currentUsername) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchError('');
+      setIsSearching(false);
+      return;
+    }
+
+    const seq = ++searchSeqRef.current;
+    setIsSearching(true);
+    setSearchError('');
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await apiSearchFriends(trimmed);
+        if (searchSeqRef.current === seq) {
+          setSearchResults(results);
+        }
+      } catch (err: any) {
+        if (searchSeqRef.current === seq) {
+          setSearchResults([]);
+          setSearchError(err?.message || 'خطا در جستجوی کاربران.');
+        }
+      } finally {
+        if (searchSeqRef.current === seq) {
+          setIsSearching(false);
+        }
+      }
+    }, 240);
+
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, isOpen, currentUsername]);
 
   if (!isOpen) return null;
 
   const isFirstWinPrompt = promptReason === 'first_win' && !currentUsername;
   const isHintPrompt = promptReason === 'hint_required' && !currentUsername;
 
-  // Retrieve cached accounts from localStorage for offline fallback / legacy migration
   const getStoredAccounts = (): { [username: string]: UserAccount } => {
     try {
       const data = localStorage.getItem('kalabaz_accounts');
@@ -118,7 +205,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       onLoginSuccess(account);
       onClose();
     } catch (err: any) {
-      // Check if user had a legacy localStorage account that needs one-time migration
       const localAccounts = getStoredAccounts();
       const legacy = localAccounts[cleanUsername];
       if (legacy && legacy.password === password) {
@@ -166,7 +252,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      // Carry over current guest progress (solved puzzle, streak, seeds) and optional referral into the new account
       const { account, referralApplied } = await apiSignup(
         cleanUsername,
         password,
@@ -192,10 +277,595 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
+  const refreshAfterFriendMutation = async () => {
+    await onRefreshFriends?.();
+    const trimmed = searchQuery.trim();
+    if (trimmed) {
+      try {
+        const refreshed = await apiSearchFriends(trimmed);
+        setSearchResults(refreshed);
+      } catch {}
+    }
+  };
+
+  const handleSendFriendRequest = async (targetUsername: string) => {
+    if (busyUser) return;
+    setBusyUser(targetUsername);
+    try {
+      const res = await apiSendFriendRequest(targetUsername);
+      onNotify?.(res.message);
+      await refreshAfterFriendMutation();
+    } catch (err: any) {
+      onNotify?.(err?.message || 'خطا در ارسال درخواست دوستی.');
+    } finally {
+      setBusyUser(null);
+    }
+  };
+
+  const handleRespondRequest = async (
+    requesterUsername: string,
+    action: 'accept' | 'decline'
+  ) => {
+    if (busyUser) return;
+    setBusyUser(requesterUsername);
+    try {
+      const res = await apiRespondFriendRequest(requesterUsername, action);
+      onNotify?.(res.message);
+      await refreshAfterFriendMutation();
+    } catch (err: any) {
+      onNotify?.(err?.message || 'خطا در پاسخ به درخواست دوستی.');
+    } finally {
+      setBusyUser(null);
+    }
+  };
+
+  const handleRemoveFriend = async (targetUsername: string) => {
+    if (busyUser) return;
+    setBusyUser(targetUsername);
+    try {
+      const res = await apiRemoveFriend(targetUsername);
+      onNotify?.(res.message);
+      await refreshAfterFriendMutation();
+    } catch (err: any) {
+      onNotify?.(err?.message || 'خطا در حذف دوست.');
+    } finally {
+      setBusyUser(null);
+    }
+  };
+
   const inputClass = darkMode
     ? 'bg-[#161024] text-white placeholder-[#8e7fb0] focus:ring-2 focus:ring-[#4ade80]'
     : 'bg-[#eefaf2] text-[#14532d] placeholder-[#527d63] focus:ring-2 focus:ring-[#7e22ce]';
 
+  // =========================================================================
+  // LOGGED-IN PROFILE VIEW (No Login/Signup buttons — Only Logout + 2 Tabs: Friends & Friend Streaks)
+  // =========================================================================
+  if (currentUsername) {
+    const friendsList = friendsSummary?.friends || [];
+    const incomingRequests = friendsSummary?.incomingRequests || [];
+    const outgoingRequests = friendsSummary?.outgoingRequests || [];
+    const trimmedSearch = searchQuery.trim().toLowerCase();
+    const filteredFriends = trimmedSearch
+      ? friendsList.filter((f) => f.username.toLowerCase().includes(trimmedSearch))
+      : friendsList;
+    const avatarInitial = Array.from(currentUsername.trim())[0] || 'ک';
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="پروفایل و دوستان کلمباز"
+        onClick={onClose}
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-[2px] animate-fade-in"
+      >
+        <div
+          dir="rtl"
+          onClick={(e) => e.stopPropagation()}
+          className={`relative w-full max-w-md rounded-2xl p-5 sm:p-6 shadow-2xl overflow-y-auto max-h-[92vh] ${
+            darkMode
+              ? 'bg-[#211836] text-[#f5f3ff] shadow-black/50'
+              : 'bg-white text-[#14532d] shadow-emerald-950/15'
+          }`}
+        >
+          {/* Close Button */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن پنجره"
+            className={`absolute top-4 left-4 p-1.5 rounded-xl transition-colors ${
+              darkMode
+                ? 'bg-[#2e224b] text-[#d8b4fe] hover:text-white hover:bg-[#3c2d62]'
+                : 'bg-[#eefaf2] text-[#166534] hover:text-[#14532d] hover:bg-[#dcfce7]'
+            }`}
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          {/* Profile Header + Log Out Button Only */}
+          <div className="flex items-center justify-between gap-3 pl-10 mb-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-lg shrink-0 ${
+                  darkMode
+                    ? 'bg-[#16422b] text-[#86efac]'
+                    : 'bg-[#dcfce7] text-[#15803d]'
+                }`}
+              >
+                {avatarInitial}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg font-black font-['Lalezar',sans-serif] truncate">
+                  {currentUsername}
+                </h2>
+                <div
+                  className={`text-[11px] font-bold flex items-center gap-1.5 ${
+                    darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
+                  }`}
+                >
+                  <span className="tabular-nums">
+                    {friendsList.length.toLocaleString('fa-IR')} دوست
+                  </span>
+                  <span aria-hidden="true" className="opacity-60">
+                    ·
+                  </span>
+                  <span className="tabular-nums">
+                    {friendsList.filter((f) => f.currentStreak > 0).length.toLocaleString('fa-IR')}{' '}
+                    استریک فعال
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label="خروج از حساب کاربری"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition-colors active:scale-95 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>خروج</span>
+              </button>
+            )}
+          </div>
+
+          {/* 2 Separate Profile Tabs: Friends List | Friend Streaks */}
+          <div
+            role="tablist"
+            aria-label="بخش‌های پروفایل"
+            className={`flex rounded-xl p-1 gap-1 mb-4 ${
+              darkMode ? 'bg-[#150f24]' : 'bg-[#e3f6ea]'
+            }`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={profileTab === 'friends'}
+              onClick={() => setProfileTab('friends')}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                profileTab === 'friends'
+                  ? darkMode
+                    ? 'bg-[#15803d] text-white shadow-xs'
+                    : 'bg-[#7e22ce] text-white shadow-xs'
+                  : darkMode
+                  ? 'text-[#c4b5fd] hover:text-white hover:bg-[#2a1f44]'
+                  : 'text-[#166534] hover:bg-[#ccefd9]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">
+                دوستان
+                {incomingRequests.length > 0
+                  ? ` (${incomingRequests.length.toLocaleString('fa-IR')})`
+                  : ''}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={profileTab === 'streaks'}
+              onClick={() => setProfileTab('streaks')}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                profileTab === 'streaks'
+                  ? darkMode
+                    ? 'bg-[#7e22ce] text-white shadow-xs'
+                    : 'bg-[#15803d] text-white shadow-xs'
+                  : darkMode
+                  ? 'text-[#c4b5fd] hover:text-white hover:bg-[#2a1f44]'
+                  : 'text-[#166534] hover:bg-[#ccefd9]'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              <span>استریک دوستان</span>
+            </button>
+          </div>
+
+          {/* TAB 1: FRIENDS LIST & SEARCH BY NAME */}
+          {profileTab === 'friends' && (
+            <div className="space-y-4">
+              {/* Search Friends by Name */}
+              <div>
+                <label htmlFor="friend-search-input" className="sr-only">
+                  جستجوی نام دوست در کلمباز
+                </label>
+                <div className="relative">
+                  <input
+                    id="friend-search-input"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="جستجوی دوست با نام کاربری…"
+                    maxLength={30}
+                    className={`w-full pl-9 pr-9 py-2.5 rounded-xl text-xs font-bold focus:outline-hidden text-right transition-shadow ${inputClass}`}
+                  />
+                  <Search
+                    className={`w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                    }`}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="پاک کردن جستجو"
+                      className={`absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg transition-colors ${
+                        darkMode
+                          ? 'text-[#c4b5fd] hover:text-white hover:bg-white/10'
+                          : 'text-[#166534] hover:bg-black/5'
+                      }`}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Search Results */}
+              {searchQuery.trim().length > 0 && (
+                <div className="space-y-2">
+                  <div
+                    className={`text-[11px] font-extrabold ${
+                      darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
+                    }`}
+                  >
+                    نتایج جستجو
+                  </div>
+
+                  {isSearching ? (
+                    <div className="py-3 flex items-center justify-center gap-2 text-xs font-bold opacity-80">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>در حال جستجو…</span>
+                    </div>
+                  ) : searchError ? (
+                    <div className="p-2.5 rounded-xl bg-rose-600/20 text-rose-300 text-xs font-bold">
+                      {searchError}
+                    </div>
+                  ) : searchResults.length === 0 ? (
+                    <div
+                      className={`p-3 rounded-xl text-center text-xs font-semibold ${
+                        darkMode ? 'bg-[#171126] text-[#bdb0dc]' : 'bg-[#eefaf2] text-[#356348]'
+                      }`}
+                    >
+                      کاربری با نام «{searchQuery.trim()}» پیدا نشد.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {searchResults.map((user) => {
+                        const isBusy = busyUser === user.username;
+                        return (
+                          <div
+                            key={user.username}
+                            data-testid={`friend-search-result-${user.username}`}
+                            className={`p-2.5 rounded-xl flex items-center justify-between gap-2 ${
+                              darkMode
+                                ? 'bg-[#171126] border border-white/6'
+                                : 'bg-[#eefaf2] border border-emerald-950/8'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">
+                                {user.username}
+                              </div>
+                              <div
+                                className={`text-[10px] font-bold tabular-nums ${
+                                  darkMode ? 'text-[#a89cc8]' : 'text-[#4b6b57]'
+                                }`}
+                              >
+                                استریک شخصی: {user.currentStreak.toLocaleString('fa-IR')} روز
+                              </div>
+                            </div>
+
+                            {user.relation === 'friends' ? (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-extrabold whitespace-nowrap ${
+                                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                                }`}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>دوست شما</span>
+                              </span>
+                            ) : user.relation === 'outgoing' ? (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap ${
+                                  darkMode ? 'text-[#fcd34d]' : 'text-[#b45309]'
+                                }`}
+                              >
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>در انتظار تایید</span>
+                              </span>
+                            ) : user.relation === 'incoming' ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleRespondRequest(user.username, 'accept')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-extrabold transition-colors whitespace-nowrap disabled:opacity-60"
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Check className="w-3 h-3" />
+                                )}
+                                <span>پذیرفتن</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleSendFriendRequest(user.username)}
+                                aria-label={`افزودن ${user.username} به دوستان`}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-white text-[11px] font-extrabold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                                  darkMode
+                                    ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                                    : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                                }`}
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <UserPlus className="w-3 h-3" />
+                                )}
+                                <span>افزودن</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Incoming Friend Requests */}
+              {incomingRequests.length > 0 && (
+                <div className="space-y-2">
+                  <div
+                    className={`text-[11px] font-extrabold ${
+                      darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                    }`}
+                  >
+                    درخواست‌های دوستی ({incomingRequests.length.toLocaleString('fa-IR')})
+                  </div>
+                  <div className="space-y-1.5">
+                    {incomingRequests.map((req) => {
+                      const isBusy = busyUser === req.username;
+                      return (
+                        <div
+                          key={req.username}
+                          data-testid={`incoming-request-${req.username}`}
+                          className={`p-2.5 rounded-xl flex items-center justify-between gap-2 ${
+                            darkMode
+                              ? 'bg-[#163f2a]/60 border border-[#4ade80]/20'
+                              : 'bg-[#dcfce7] border border-emerald-700/15'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold truncate">{req.username}</div>
+                            <div
+                              className={`text-[10px] font-bold tabular-nums ${
+                                darkMode ? 'text-[#bbf7d0]' : 'text-[#166534]'
+                              }`}
+                            >
+                              استریک شخصی: {req.currentStreak.toLocaleString('fa-IR')} روز
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRespondRequest(req.username, 'accept')}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-extrabold transition-colors whitespace-nowrap disabled:opacity-60"
+                            >
+                              پذیرفتن
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleRespondRequest(req.username, 'decline')}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                                darkMode
+                                  ? 'bg-[#2e224b] hover:bg-[#3c2d62] text-[#e9d5ff]'
+                                  : 'bg-white hover:bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              رد
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Accepted Friends List */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`text-[11px] font-extrabold ${
+                      darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
+                    }`}
+                  >
+                    لیست دوستان شما ({friendsList.length.toLocaleString('fa-IR')})
+                  </span>
+                  {friendsList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setProfileTab('streaks')}
+                      className={`text-[11px] font-extrabold hover:underline ${
+                        darkMode ? 'text-[#86efac]' : 'text-[#7e22ce]'
+                      }`}
+                    >
+                      مشاهده استریک‌ها ←
+                    </button>
+                  )}
+                </div>
+
+                {friendsLoading && friendsList.length === 0 ? (
+                  <div className="py-5 flex items-center justify-center gap-2 text-xs font-bold opacity-80">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>در حال دریافت لیست دوستان…</span>
+                  </div>
+                ) : filteredFriends.length === 0 ? (
+                  <div
+                    className={`p-4 rounded-xl text-center text-xs font-semibold ${
+                      darkMode ? 'bg-[#171126] text-[#bdb0dc]' : 'bg-[#eefaf2] text-[#356348]'
+                    }`}
+                  >
+                    {trimmedSearch
+                      ? 'دوستی با این نام در لیست شما پیدا نشد.'
+                      : 'هنوز دوستی در لیست شما نیست. نام کاربری دوستتان را بالا جستجو کنید!'}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredFriends.map((friend) => {
+                      const isBusy = busyUser === friend.username;
+                      const initial = Array.from(friend.username.trim())[0] || '؟';
+                      return (
+                        <div
+                          key={friend.username}
+                          data-testid={`friend-list-item-${friend.username}`}
+                          className={`p-2.5 rounded-xl flex items-center justify-between gap-2.5 ${
+                            darkMode
+                              ? 'bg-[#171126] border border-white/6'
+                              : 'bg-[#eefaf2] border border-emerald-950/8'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
+                                darkMode
+                                  ? 'bg-[#2a1f45] text-[#86efac]'
+                                  : 'bg-[#dcfce7] text-[#15803d]'
+                              }`}
+                            >
+                              {initial}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">
+                                {friend.username}
+                              </div>
+                              <div
+                                className={`text-[10px] font-bold tabular-nums ${
+                                  darkMode ? 'text-[#a89cc8]' : 'text-[#4b6b57]'
+                                }`}
+                              >
+                                استریک مشترک: {friend.currentStreak.toLocaleString('fa-IR')} روز ·{' '}
+                                {friend.friendSolvedToday ? 'امروز حل کرد' : 'امروز بازی نکرده'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRemoveFriend(friend.username)}
+                            aria-label={`حذف ${friend.username} از دوستان`}
+                            title="حذف از دوستان"
+                            className={`p-2 rounded-lg transition-colors disabled:opacity-50 shrink-0 ${
+                              darkMode
+                                ? 'text-[#a89cc8] hover:text-rose-400 hover:bg-rose-500/15'
+                                : 'text-[#527d63] hover:text-rose-700 hover:bg-rose-100'
+                            }`}
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <UserMinus className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Outgoing Pending Requests */}
+              {outgoingRequests.length > 0 && (
+                <div className="space-y-1.5">
+                  <div
+                    className={`text-[11px] font-extrabold ${
+                      darkMode ? 'text-[#a89cc8]' : 'text-[#4b6b57]'
+                    }`}
+                  >
+                    درخواست‌های ارسالی در انتظار ({outgoingRequests.length.toLocaleString('fa-IR')})
+                  </div>
+                  {outgoingRequests.map((req) => (
+                    <div
+                      key={req.username}
+                      className={`px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                        darkMode ? 'bg-[#171126]/70' : 'bg-[#f5f3ff]'
+                      }`}
+                    >
+                      <span className="font-bold truncate">{req.username}</span>
+                      <button
+                        type="button"
+                        disabled={busyUser === req.username}
+                        onClick={() => handleRemoveFriend(req.username)}
+                        className="text-[11px] font-bold text-rose-400 hover:text-rose-300 whitespace-nowrap"
+                      >
+                        لغو درخواست
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Invite New Friends via Referral Link */}
+              <div className="pt-1">
+                <ReferralCard
+                  username={currentUsername}
+                  referralsCount={referralsCount}
+                  referralPointsEarned={referralPointsEarned}
+                  darkMode={darkMode}
+                  onNotify={onNotify}
+                  compact
+                />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: MULTIPLE FRIEND STREAKS + NUDGE / NUDGE ALL */}
+          {profileTab === 'streaks' && (
+            <FriendStreaksList
+              friends={friendsList}
+              loading={friendsLoading}
+              darkMode={darkMode}
+              nudgingTarget={nudgingTarget}
+              onNudgeFriend={(target) => onNudgeFriend?.(target)}
+              onNudgeAll={() => onNudgeAll?.()}
+              onOpenAddFriends={() => setProfileTab('friends')}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // GUEST AUTH VIEW (Login / Sign Up)
+  // =========================================================================
   return (
     <div
       role="dialog"
@@ -205,6 +875,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-[2px] animate-fade-in"
     >
       <div
+        dir="rtl"
         onClick={(e) => e.stopPropagation()}
         className={`relative w-full max-w-sm rounded-2xl p-5 sm:p-6 shadow-2xl overflow-y-auto max-h-[92vh] ${
           darkMode
@@ -212,7 +883,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             : 'bg-white text-[#14532d] shadow-emerald-950/15'
         }`}
       >
-        {/* Always-visible Close Button (login is optional) */}
+        {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
@@ -248,10 +919,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             }`}
           >
             {isFirstWinPrompt
-              ? 'حساب بسازید یا وارد حساب قبلی شوید تا امتیاز و پیشرفت شما ذخیره بماند:'
+              ? 'حساب بسازید یا وارد حساب قبلی شوید تا امتیاز و استریک شما ذخیره بماند:'
               : isHintPrompt
               ? 'برای استفاده از راهنمای حرف سبز با بذرهایتان، وارد حساب کاربری شوید یا یک حساب رایگان بسازید.'
-              : 'ورود با نام و رمز عبور برای ذخیره استریک، بذرها و استفاده از راهنما'}
+              : 'ورود با نام و رمز عبور برای ذخیره استریک، دوستان و استریک مشترک'}
           </p>
         </div>
 
@@ -266,11 +937,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           >
             <div className="flex items-center gap-2">
               <Flame className={`w-3.5 h-3.5 shrink-0 ${darkMode ? 'text-[#4ade80]' : 'text-[#6b21a8]'}`} />
-              <span>حفظ استریک روزانه و آمار بردهای شما</span>
+              <span>حفظ استریک روزانه و استریک مشترک با دوستان</span>
             </div>
             <div className="flex items-center gap-2">
               <Share2 className={`w-3.5 h-3.5 shrink-0 ${darkMode ? 'text-[#4ade80]' : 'text-[#6b21a8]'}`} />
-              <span>اشتراک‌گذاری نتیجه با دوستان و مقایسه امتیازها</span>
+              <span>اشتراک‌گذاری نتیجه با دوستان و تلنگر روزانه</span>
             </div>
             <div className="flex items-center gap-2">
               <Sparkles className={`w-3.5 h-3.5 shrink-0 ${darkMode ? 'text-[#4ade80]' : 'text-[#6b21a8]'}`} />
@@ -280,7 +951,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         )}
 
         {/* Referral invite banner for guests arriving via ?ref= */}
-        {!currentUsername && pendingReferrer && (
+        {pendingReferrer && (
           <div
             className={`mb-4 p-3 rounded-xl flex items-start gap-2 text-[11px] font-bold leading-relaxed ${
               darkMode
@@ -296,47 +967,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </div>
         )}
 
-        {/* Currently logged-in indicator + personal referral card */}
-        {currentUsername && (
-          <div className="mb-4 space-y-3">
-            <div
-              className={`p-3 rounded-xl flex items-center justify-between text-xs font-semibold ${
-                darkMode
-                  ? 'bg-[#2a1f45] text-[#f2edfa]'
-                  : 'bg-[#dcfce7] text-[#14532d]'
-              }`}
-            >
-              <span>
-                حساب فعال:{' '}
-                <strong
-                  className={darkMode ? 'text-[#86efac]' : 'text-[#15803d]'}
-                >
-                  {currentUsername}
-                </strong>
-              </span>
-              {onLogout && (
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold transition-colors"
-                >
-                  خروج
-                </button>
-              )}
-            </div>
-
-            <ReferralCard
-              username={currentUsername}
-              referralsCount={referralsCount}
-              referralPointsEarned={referralPointsEarned}
-              darkMode={darkMode}
-              onNotify={onNotify}
-              compact
-            />
-          </div>
-        )}
-
-        {/* Tabs: Login / Sign Up */}
+        {/* Tabs: Sign Up / Login */}
         <div
           className={`flex rounded-xl p-1 gap-1 mb-4 ${
             darkMode ? 'bg-[#150f24]' : 'bg-[#e3f6ea]'
@@ -345,11 +976,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              setTab('signup');
+              setAuthTab('signup');
               setErrorMessage('');
             }}
             className={`flex-1 py-2 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 ${
-              tab === 'signup'
+              authTab === 'signup'
                 ? darkMode
                   ? 'bg-[#15803d] text-white shadow-xs'
                   : 'bg-[#7e22ce] text-white shadow-xs'
@@ -364,11 +995,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              setTab('login');
+              setAuthTab('login');
               setErrorMessage('');
             }}
             className={`flex-1 py-2 rounded-lg text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 ${
-              tab === 'login'
+              authTab === 'login'
                 ? darkMode
                   ? 'bg-[#7e22ce] text-white shadow-xs'
                   : 'bg-[#15803d] text-white shadow-xs'
@@ -390,7 +1021,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={tab === 'login' ? handleLogin : handleSignup} className="space-y-3">
+        <form onSubmit={authTab === 'login' ? handleLogin : handleSignup} className="space-y-3">
           {/* Username */}
           <div>
             <label
@@ -449,7 +1080,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </div>
 
           {/* Confirm Password (Sign up only) */}
-          {tab === 'signup' && (
+          {authTab === 'signup' && (
             <div className="animate-fade-in">
               <label
                 htmlFor="auth-confirm-password"
@@ -494,7 +1125,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>در حال ارتباط با سرور...</span>
                 </>
-              ) : tab === 'login' ? (
+              ) : authTab === 'login' ? (
                 <>
                   <LogIn className="w-4 h-4" />
                   <span>ورود به حساب</span>
@@ -511,19 +1142,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               )}
             </button>
 
-            {!currentUsername && (
-              <button
-                type="button"
-                onClick={onClose}
-                className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition-colors ${
-                  darkMode
-                    ? 'bg-[#2e224b] text-[#d8c8ff] hover:text-white hover:bg-[#3c2d62]'
-                    : 'bg-[#dff5e7] text-[#14532d] hover:bg-[#c5ecd4]'
-                }`}
-              >
-                فعلاً نه، ادامه به عنوان مهمان
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs transition-colors ${
+                darkMode
+                  ? 'bg-[#2e224b] text-[#d8c8ff] hover:text-white hover:bg-[#3c2d62]'
+                  : 'bg-[#dff5e7] text-[#14532d] hover:bg-[#c5ecd4]'
+              }`}
+            >
+              فعلاً نه، ادامه به عنوان مهمان
+            </button>
           </div>
         </form>
       </div>

@@ -12,6 +12,7 @@
 
 export type WordLength = 4 | 5 | 6;
 
+export const GAME_LAUNCH_DATE_KEY = '2026-01-01'; // 11 Dey 1404 (game launch / cycle 0 day 0)
 const PLAYLIST_EPOCH_UTC_MS = Date.UTC(2026, 0, 1); // 2026-01-01 UTC
 const MS_PER_DAY = 86_400_000;
 const MAX_CACHE_ENTRIES = 48;

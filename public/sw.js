@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kalambaz-pwa-v4';
+const CACHE_NAME = 'kalambaz-pwa-v5';
 const META_CACHE_NAME = 'kalambaz-notif-meta-v1';
 const PROFILE_CACHE_URL = '/_kalambaz_notif_profile';
 
@@ -180,6 +180,40 @@ self.addEventListener('push', (event) => {
             const text = event.data.text();
             if (text) parsedPayload = { body: text };
           } catch {}
+        }
+      }
+
+      if (!parsedPayload && self.registration && self.registration.pushManager) {
+        try {
+          const sub = await self.registration.pushManager.getSubscription();
+          if (sub && sub.endpoint) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 3000);
+            try {
+              const res = await fetch('/api/push/pending-notification', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ endpoint: sub.endpoint }),
+                signal: controller.signal,
+              });
+              if (res.ok) {
+                const pending = await res.json();
+                if (pending && pending.hasNotification && pending.title && pending.body) {
+                  parsedPayload = {
+                    title: pending.title,
+                    body: pending.body,
+                    icon: pending.icon || '/notif-icon-fire.png',
+                    tag: pending.tag || 'kalambaz-friend-nudge',
+                    url: pending.url || '/',
+                  };
+                }
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        } catch {
+          // Fall back cleanly to daily reminder notification
         }
       }
 

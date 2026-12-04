@@ -8,13 +8,24 @@ import {
   ExternalLink,
   Check,
   Search,
+  Sparkles,
+  Eye,
+  Rocket,
+  Plus,
+  Trash2,
+  Image as ImageIcon,
+  Power,
 } from 'lucide-react';
 import {
   AdminPushStats,
   AdminReferralsData,
   SiteAnnouncement,
+  UpdateAnnouncementRecord,
+  UpdateNoteSection,
   adminApi,
 } from '../../utils/adminApi';
+import { DEFAULT_UPDATE_ANNOUNCEMENT } from '../../utils/updateAnnouncement';
+import { UpdateNotesModal } from '../Modals/UpdateNotesModal';
 import { AdminLang, AdminStrings, formatNum } from './adminI18n';
 
 // ============================================================
@@ -343,10 +354,12 @@ export const ReferralsModule: React.FC<ReferralsModuleProps> = ({
 interface AnnouncementsModuleProps {
   token: string;
   initial: SiteAnnouncement | null;
+  initialUpdate?: UpdateAnnouncementRecord | null;
   darkMode: boolean;
   lang: AdminLang;
   t: AdminStrings;
   onSaved: (next: SiteAnnouncement) => void;
+  onUpdateSaved?: (next: UpdateAnnouncementRecord) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -379,10 +392,12 @@ const TONE_PREVIEW_STYLES: Record<
 export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   token,
   initial,
+  initialUpdate,
   darkMode,
   lang,
   t,
   onSaved,
+  onUpdateSaved,
   onNotify,
 }) => {
   const [enabled, setEnabled] = useState(Boolean(initial?.enabled));
@@ -390,6 +405,14 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   const [linkUrl, setLinkUrl] = useState(initial?.linkUrl || '');
   const [tone, setTone] = useState<SiteAnnouncement['tone']>(initial?.tone || 'emerald');
   const [saving, setSaving] = useState(false);
+
+  // Patch Notes / Recent Update Announcement state
+  const [updateDraft, setUpdateDraft] = useState<UpdateAnnouncementRecord>(
+    initialUpdate || DEFAULT_UPDATE_ANNOUNCEMENT
+  );
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [showUpdateEditor, setShowUpdateEditor] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   useEffect(() => {
     if (initial) {
@@ -400,7 +423,14 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
     }
   }, [initial]);
 
+  useEffect(() => {
+    if (initialUpdate) {
+      setUpdateDraft(initialUpdate);
+    }
+  }, [initialUpdate]);
+
   const cardBg = darkMode ? 'bg-[#141923]' : 'bg-white';
+  const subBg = darkMode ? 'bg-[#1b2230]' : 'bg-[#f1f5f9]';
   const inputBg = darkMode
     ? 'bg-[#1b2230] text-white placeholder-slate-500'
     : 'bg-[#f1f5f9] text-slate-900 placeholder-slate-400';
@@ -426,12 +456,89 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
     }
   };
 
+  const handleTriggerUpdateAnnouncement = async () => {
+    setUpdateBusy(true);
+    try {
+      const res = await adminApi.triggerUpdateAnnouncement(token, updateDraft);
+      setUpdateDraft(res.updateAnnouncement);
+      onUpdateSaved?.(res.updateAnnouncement);
+      onNotify(
+        lang === 'fa'
+          ? 'اطلاعیه آپدیت جدید فعال شد و در ورود بعدی به همه بازیکنان نمایش داده می‌شود!'
+          : 'Update announcement triggered! All players will see the patch notes on their next visit.'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to trigger update announcement.', true);
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const handleSaveUpdateAnnouncement = async (nextEnabled?: boolean) => {
+    setUpdateBusy(true);
+    try {
+      const payload: UpdateAnnouncementRecord = {
+        ...updateDraft,
+        enabled: nextEnabled !== undefined ? nextEnabled : updateDraft.enabled,
+      };
+      const res = await adminApi.updateUpdateAnnouncement(token, payload);
+      setUpdateDraft(res.updateAnnouncement);
+      onUpdateSaved?.(res.updateAnnouncement);
+      onNotify(
+        lang === 'fa'
+          ? nextEnabled === false
+            ? 'نمایش اطلاعیه آپدیت غیرفعال شد.'
+            : 'تغییرات پچ‌نوت ذخیره شد.'
+          : nextEnabled === false
+            ? 'Update announcement disabled.'
+            : 'Patch notes saved.'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save update announcement.', true);
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const updateSection = (idx: number, patch: Partial<UpdateNoteSection>) => {
+    setUpdateDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const addSection = () => {
+    if (updateDraft.sections.length >= 10) return;
+    setUpdateDraft((prev) => ({
+      ...prev,
+      sections: [
+        ...prev.sections,
+        {
+          id: `sec-${Date.now().toString(36)}`,
+          title: lang === 'fa' ? 'قابلیت جدید' : 'New Feature',
+          description: '',
+          highlights: [],
+          imageUrl: '',
+          imageCaption: '',
+        },
+      ],
+    }));
+  };
+
+  const removeSection = (idx: number) => {
+    if (updateDraft.sections.length <= 1) return;
+    setUpdateDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.filter((_, i) => i !== idx),
+    }));
+  };
+
   const previewToneCls = darkMode
     ? TONE_PREVIEW_STYLES[tone].dark
     : TONE_PREVIEW_STYLES[tone].light;
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-6 max-w-3xl">
       <div>
         <h2 className={`text-xl font-black tracking-tight flex items-center gap-2 ${headingText}`}>
           <Megaphone className="w-5 h-5 text-amber-400" />
@@ -440,6 +547,275 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
         <p className={`text-xs mt-1 ${mutedText}`}>{t.announcementSubtitle}</p>
       </div>
 
+      {/* ======================================================== */}
+      {/* RECENT UPDATE ANNOUNCEMENT (PATCH NOTES + LIVE PHOTOS)   */}
+      {/* ======================================================== */}
+      <section className={`rounded-2xl p-5 space-y-4 ${cardBg}`} data-testid="admin-update-announcement-card">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className={`text-base font-black flex items-center gap-2 ${headingText}`}>
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                {lang === 'fa'
+                  ? 'اطلاعیه آپدیت اخیر (پچ‌نوت با تصاویر واقعی)'
+                  : 'Recent Update Announcement (Patch Notes & Live Photos)'}
+              </span>
+            </h3>
+            <p className={`text-xs mt-1 ${mutedText}`}>
+              {lang === 'fa'
+                ? 'با یک کلیک، پنجره معرفی تغییرات آخرین آپدیت همراه با تصاویر تست زنده را به همه بازیکنان نمایش دهید.'
+                : 'Trigger the patch-notes popup with live test photos for all players on their next visit.'}
+            </p>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-black shrink-0 ${
+              updateDraft.enabled
+                ? 'bg-emerald-500/20 text-emerald-400'
+                : darkMode
+                  ? 'bg-slate-700/60 text-slate-300'
+                  : 'bg-slate-200 text-slate-600'
+            }`}
+          >
+            {updateDraft.enabled
+              ? lang === 'fa'
+                ? 'فعال برای بازیکنان'
+                : 'Active for players'
+              : lang === 'fa'
+                ? 'غیرفعال'
+                : 'Inactive'}
+          </span>
+        </div>
+
+        {/* Summary Card */}
+        <div className={`rounded-xl p-3.5 space-y-2 ${subBg}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+            <span className={headingText}>
+              {updateDraft.version} · {updateDraft.title}
+            </span>
+            <span className={mutedText}>{updateDraft.releaseDate}</span>
+          </div>
+          <p className={`text-xs leading-relaxed ${mutedText}`}>{updateDraft.subtitle}</p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {updateDraft.sections.map((sec) => (
+              <span
+                key={sec.id}
+                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg ${
+                  darkMode ? 'bg-[#141923] text-slate-200' : 'bg-white text-slate-700'
+                }`}
+              >
+                {sec.imageUrl && <ImageIcon className="w-3 h-3 text-purple-400 shrink-0" />}
+                <span>{sec.title}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Primary Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={updateBusy}
+            onClick={handleTriggerUpdateAnnouncement}
+            data-testid="admin-trigger-update-btn"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition-colors"
+          >
+            <Rocket className="w-3.5 h-3.5" />
+            <span>
+              {updateBusy
+                ? t.saving
+                : lang === 'fa'
+                  ? 'انتشار و نمایش به بازیکنان'
+                  : 'Trigger Update Popup Now'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsPreviewOpen(true)}
+            data-testid="admin-preview-update-btn"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold transition-colors ${
+              darkMode
+                ? 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-300'
+                : 'bg-purple-100 hover:bg-purple-200 text-purple-800'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{lang === 'fa' ? 'پیش‌نمایش زنده' : 'Live Preview'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowUpdateEditor((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors ${subBg} ${headingText}`}
+          >
+            <span>
+              {showUpdateEditor
+                ? lang === 'fa'
+                  ? 'بستن ویرایشگر'
+                  : 'Hide Editor'
+                : lang === 'fa'
+                  ? 'ویرایش متن و تصاویر پچ‌نوت'
+                  : 'Edit Patch Notes & Photos'}
+            </span>
+          </button>
+
+          {updateDraft.enabled && (
+            <button
+              type="button"
+              disabled={updateBusy}
+              onClick={() => handleSaveUpdateAnnouncement(false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 transition-colors"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>{lang === 'fa' ? 'توقف نمایش' : 'Disable'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Collapsible Patch Notes Editor */}
+        {showUpdateEditor && (
+          <div className={`pt-4 border-t space-y-4 ${darkMode ? 'border-slate-800' : 'border-slate-200'}`}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'fa' ? 'نسخه' : 'Version'}
+                </label>
+                <input
+                  type="text"
+                  value={updateDraft.version}
+                  onChange={(e) => setUpdateDraft((p) => ({ ...p, version: e.target.value }))}
+                  className={`w-full px-3 py-2 rounded-xl text-xs outline-none ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'fa' ? 'تاریخ انتشار' : 'Release Date'}
+                </label>
+                <input
+                  type="text"
+                  value={updateDraft.releaseDate}
+                  onChange={(e) => setUpdateDraft((p) => ({ ...p, releaseDate: e.target.value }))}
+                  className={`w-full px-3 py-2 rounded-xl text-xs outline-none ${inputBg}`}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                {lang === 'fa' ? 'عنوان اصلی آپدیت' : 'Update Title'}
+              </label>
+              <input
+                type="text"
+                value={updateDraft.title}
+                onChange={(e) => setUpdateDraft((p) => ({ ...p, title: e.target.value }))}
+                className={`w-full px-3 py-2 rounded-xl text-xs font-bold outline-none ${inputBg}`}
+              />
+            </div>
+
+            <div>
+              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                {lang === 'fa' ? 'توضیح کوتاه زیرعنوان' : 'Subtitle'}
+              </label>
+              <textarea
+                rows={2}
+                value={updateDraft.subtitle}
+                onChange={(e) => setUpdateDraft((p) => ({ ...p, subtitle: e.target.value }))}
+                className={`w-full px-3 py-2 rounded-xl text-xs outline-none resize-none ${inputBg}`}
+              />
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-extrabold ${headingText}`}>
+                  {lang === 'fa' ? 'بخش‌های پچ‌نوت' : 'Patch Note Sections'}
+                </span>
+                <button
+                  type="button"
+                  onClick={addSection}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-purple-600 hover:bg-purple-500 text-white"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{lang === 'fa' ? 'افزودن بخش' : 'Add Section'}</span>
+                </button>
+              </div>
+
+              {updateDraft.sections.map((sec, idx) => (
+                <div key={sec.id} className={`rounded-xl p-3.5 space-y-2.5 ${subBg}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[11px] font-extrabold ${mutedText}`}>
+                      #{formatNum(idx + 1, lang)}
+                    </span>
+                    {updateDraft.sections.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeSection(idx)}
+                        className="p-1 rounded-lg text-rose-400 hover:bg-rose-500/15"
+                        aria-label="Remove section"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={sec.title}
+                    onChange={(e) => updateSection(idx, { title: e.target.value })}
+                    placeholder={lang === 'fa' ? 'عنوان تغییر…' : 'Section title...'}
+                    className={`w-full px-3 py-2 rounded-lg text-xs font-bold outline-none ${cardBg} ${headingText}`}
+                  />
+                  <textarea
+                    rows={2}
+                    value={sec.description}
+                    onChange={(e) => updateSection(idx, { description: e.target.value })}
+                    placeholder={lang === 'fa' ? 'توضیح کامل این قابلیت…' : 'Explanation...'}
+                    className={`w-full px-3 py-2 rounded-lg text-xs outline-none resize-none ${cardBg} ${headingText}`}
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={sec.imageUrl || ''}
+                      onChange={(e) => updateSection(idx, { imageUrl: e.target.value })}
+                      placeholder="/updates/friend-streaks.png"
+                      className={`w-full px-3 py-1.5 rounded-lg text-[11px] font-mono outline-none ${cardBg} ${headingText}`}
+                    />
+                    <input
+                      type="text"
+                      value={sec.imageCaption || ''}
+                      onChange={(e) => updateSection(idx, { imageCaption: e.target.value })}
+                      placeholder={lang === 'fa' ? 'توضیح زیر تصویر…' : 'Photo caption...'}
+                      className={`w-full px-3 py-1.5 rounded-lg text-[11px] outline-none ${cardBg} ${headingText}`}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={updateBusy}
+                onClick={() => handleSaveUpdateAnnouncement()}
+                className="px-4 py-2 rounded-xl text-xs font-black bg-purple-600 hover:bg-purple-500 disabled:opacity-60 text-white"
+              >
+                {lang === 'fa' ? 'ذخیره پیش‌نویس' : 'Save Draft'}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <UpdateNotesModal
+        isOpen={isPreviewOpen}
+        announcement={updateDraft}
+        onClose={() => setIsPreviewOpen(false)}
+        darkMode={darkMode}
+        isPreview={true}
+      />
+
+      {/* ======================================================== */}
+      {/* TOP IN-GAME ANNOUNCEMENT BANNER                          */}
+      {/* ======================================================== */}
       <form onSubmit={handleSave} className={`rounded-2xl p-5 space-y-4 ${cardBg}`}>
         {/* Enable Toggle */}
         <button

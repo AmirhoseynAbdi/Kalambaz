@@ -54,3 +54,56 @@ export interface AppSettings {
   highContrast: boolean;
   showAds: boolean;
 }
+
+export type FriendshipRelation = 'none' | 'friends' | 'incoming' | 'outgoing';
+
+export interface FriendSearchResult {
+  username: string;
+  currentStreak: number;
+  relation: FriendshipRelation;
+}
+
+export interface FriendRequestItem {
+  username: string;
+  currentStreak: number;
+  createdAt: string;
+}
+
+export type FriendStreakStatus =
+  | 'extended_today'
+  | 'waiting_friend'
+  | 'waiting_me'
+  | 'waiting_both';
+
+export interface FriendStreakEntry {
+  username: string;
+  friendPersonalStreak: number;
+  currentStreak: number;
+  bestStreak: number;
+  meSolvedToday: boolean;
+  friendSolvedToday: boolean;
+  bothSolvedToday: boolean;
+  atRisk: boolean;
+  status: FriendStreakStatus;
+  nudgedToday: boolean;
+  canNudge: boolean;
+  sinceDate: string;
+}
+
+export interface IncomingNudgeItem {
+  id: number;
+  fromUsername: string;
+  message: string;
+  dateKey: string;
+  createdAt: string;
+}
+
+export interface FriendsSummaryResponse {
+  todayKey: string;
+  meSolvedToday: boolean;
+  friends: FriendStreakEntry[];
+  incomingRequests: FriendRequestItem[];
+  outgoingRequests: FriendRequestItem[];
+  unreadNudges: IncomingNudgeItem[];
+}
+

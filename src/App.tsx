@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Megaphone, X, ExternalLink } from 'lucide-react';
+import { Megaphone, X, ExternalLink, CalendarDays, RotateCcw } from 'lucide-react';
 import { DAILY_WORDS, ELIGIBLE_WORDS } from './data/wordLists';
 import {
   GameStatus,
@@ -13,6 +13,7 @@ import {
   UserAccount,
   AppSettings,
   DailyGameState,
+  FriendsSummaryResponse,
 } from './types';
 import {
   normalizePersian,
@@ -38,12 +39,26 @@ import {
 import {
   apiFetchCurrentUser,
   apiSyncUserData,
+  apiFetchFriendsSummary,
+  apiNudgeFriends,
   setSessionToken,
 } from './utils/api';
 import {
   fetchPublicGameConfig,
   SiteAnnouncement,
+  UpdateAnnouncementRecord,
 } from './utils/adminApi';
+import {
+  isPlayablePuzzleDate,
+  formatJalaliDateLabel,
+  getPuzzleStorageKey,
+  applyArchivePuzzleCompletion,
+} from './utils/archivePuzzle';
+import {
+  UPDATE_SEEN_STORAGE_KEY,
+  shouldAutoShowUpdateAnnouncement,
+} from './utils/updateAnnouncement';
+import { UpdateNotesModal } from './components/Modals/UpdateNotesModal';
 import {
   extractReferralFromUrl,
   getPendingReferrer,
@@ -144,8 +159,67 @@ export default function App() {
   // Active letter length (4, 5, or 6)
   const [currentLength, setCurrentLength] = useState<4 | 5 | 6>(5);
 
-  // Today's Date String (YYYY-MM-DD)
+  // Today's Date String (YYYY-MM-DD) & currently active puzzle date (today or past archive)
   const todayStr = useMemo(() => getTodayDateString(), []);
+  const [activeDateKey, setActiveDateKey] = useState<string>(() => todayStr);
+  const isArchiveMode = activeDateKey !== todayStr;
+
+  const buildGameStatesForDate = useCallback(
+    (
+      targetDateKey: string,
+      accountStates?: { [len: number]: DailyGameState } | null,
+      hardModeDefault = false
+    ): { [len: number]: DailyGameState } => {
+      const states: { [len: number]: DailyGameState } = {};
+      const lengths: (4 | 5 | 6)[] = [4, 5, 6];
+
+      lengths.forEach((len) => {
+        const dailyListForLen = DAILY_WORDS[len];
+        const canonicalTarget = getDailyWord(targetDateKey, len, dailyListForLen);
+
+        const accountState = accountStates?.[len];
+        if (
+          accountState &&
+          accountState.dateKey === targetDateKey &&
+          accountState.targetWord?.word === canonicalTarget.word
+        ) {
+          states[len] = {
+            ...accountState,
+            targetWord: canonicalTarget,
+          };
+          return;
+        }
+
+        try {
+          const saved = localStorage.getItem(getPuzzleStorageKey(len, targetDateKey));
+          if (saved) {
+            const parsedState: DailyGameState = JSON.parse(saved);
+            if (parsedState.targetWord?.word === canonicalTarget.word) {
+              states[len] = {
+                ...parsedState,
+                dateKey: targetDateKey,
+                targetWord: canonicalTarget,
+              };
+              return;
+            }
+          }
+        } catch {}
+
+        states[len] = {
+          wordLength: len,
+          targetWord: canonicalTarget,
+          guesses: [],
+          evaluations: [],
+          status: 'playing',
+          hardMode: hardModeDefault,
+          dateKey: targetDateKey,
+        };
+      });
+
+      return states;
+    },
+    []
+  );
 
   // Player Stats (tracked with account if logged in)
   const [stats, setStats] = useState<PlayerStats>(() => {
@@ -174,56 +248,10 @@ export default function App() {
     }
   });
 
-  // Multi-length Game States dictionary: length -> DailyGameState
-  const [gameStates, setGameStates] = useState<{ [len: number]: DailyGameState }>(() => {
-    const states: { [len: number]: DailyGameState } = {};
-    const lengths: (4 | 5 | 6)[] = [4, 5, 6];
-
-    // Check account-saved game states or local storage
-    lengths.forEach((len) => {
-      const dailyListForLen = DAILY_WORDS[len];
-      const canonicalTarget = getDailyWord(todayStr, len, dailyListForLen);
-
-      const accountState = currentAccount?.gameStates?.[len];
-      if (
-        accountState &&
-        accountState.dateKey === todayStr &&
-        accountState.targetWord?.word === canonicalTarget.word
-      ) {
-        states[len] = {
-          ...accountState,
-          targetWord: canonicalTarget,
-        };
-        return;
-      }
-
-      try {
-        const saved = localStorage.getItem(`kalabaz_state_${len}_${todayStr}`);
-        if (saved) {
-          const parsedState: DailyGameState = JSON.parse(saved);
-          if (parsedState.targetWord?.word === canonicalTarget.word) {
-            states[len] = {
-              ...parsedState,
-              targetWord: canonicalTarget,
-            };
-            return;
-          }
-        }
-      } catch {}
-
-      states[len] = {
-        wordLength: len,
-        targetWord: canonicalTarget,
-        guesses: [],
-        evaluations: [],
-        status: 'playing',
-        hardMode: false,
-        dateKey: todayStr,
-      };
-    });
-
-    return states;
-  });
+  // Multi-length Game States dictionary: length -> DailyGameState (for activeDateKey)
+  const [gameStates, setGameStates] = useState<{ [len: number]: DailyGameState }>(() =>
+    buildGameStatesForDate(todayStr, currentAccount?.gameStates, false)
+  );
 
   // Current guess string in active board
   const [currentGuess, setCurrentGuess] = useState<string>('');
@@ -257,6 +285,11 @@ export default function App() {
   });
   const [helpInitialSlide, setHelpInitialSlide] = useState<0 | 1 | 2>(0);
   const [isStatsOpen, setIsStatsOpen] = useState<boolean>(false);
+  const [statsModalMode, setStatsModalMode] = useState<'result' | 'streak'>('streak');
+  const [profileInitialTab, setProfileInitialTab] = useState<'friends' | 'streaks'>('friends');
+  const [friendsSummary, setFriendsSummary] = useState<FriendsSummaryResponse | null>(null);
+  const [friendsLoading, setFriendsLoading] = useState<boolean>(false);
+  const [nudgingTarget, setNudgingTarget] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isContactOpen, setIsContactOpen] = useState<boolean>(false);
 
@@ -268,17 +301,43 @@ export default function App() {
     isDailyNotificationEnabled()
   );
 
-  // Live server announcement banner & daily word overrides
+  // Live server announcement banner, recent update patch-notes & daily word overrides
   const [siteAnnouncement, setSiteAnnouncement] = useState<SiteAnnouncement | null>(null);
   const [announcementDismissed, setAnnouncementDismissed] = useState<boolean>(false);
+  const [updateAnnouncement, setUpdateAnnouncement] =
+    useState<UpdateAnnouncementRecord | null>(null);
+  const [isUpdateNotesOpen, setIsUpdateNotesOpen] = useState<boolean>(false);
+
+  const handleDismissUpdateNotes = useCallback(() => {
+    setIsUpdateNotesOpen(false);
+    if (updateAnnouncement?.triggerId) {
+      try {
+        localStorage.setItem(UPDATE_SEEN_STORAGE_KEY, updateAnnouncement.triggerId);
+      } catch {}
+    }
+  }, [updateAnnouncement?.triggerId]);
 
   useEffect(() => {
     let active = true;
-    fetchPublicGameConfig(todayStr).then((cfg) => {
+    fetchPublicGameConfig(activeDateKey).then((cfg) => {
       if (!active || !cfg) return;
 
       if (cfg.announcement?.enabled && cfg.announcement.message) {
         setSiteAnnouncement(cfg.announcement);
+      }
+
+      if (cfg.updateAnnouncement) {
+        setUpdateAnnouncement(cfg.updateAnnouncement);
+        let seenTriggerId: string | null = null;
+        try {
+          seenTriggerId = localStorage.getItem(UPDATE_SEEN_STORAGE_KEY);
+        } catch {}
+        if (
+          !isHelpOpen &&
+          shouldAutoShowUpdateAnnouncement(cfg.updateAnnouncement, seenTriggerId)
+        ) {
+          setIsUpdateNotesOpen(true);
+        }
       }
 
       if (cfg.wordOverrides && Object.keys(cfg.wordOverrides).length > 0) {
@@ -289,19 +348,25 @@ export default function App() {
             const overrideWord = cfg.wordOverrides[len];
             if (!overrideWord || Array.from(overrideWord).length !== len) return;
             const existing = next[len];
-            if (existing && existing.targetWord?.word === overrideWord) return;
+            if (
+              existing &&
+              existing.dateKey === activeDateKey &&
+              existing.targetWord?.word === overrideWord
+            ) {
+              return;
+            }
             changed = true;
             const overrideTarget = {
-              id: `override_${todayStr}_${len}`,
+              id: `override_${activeDateKey}_${len}`,
               word: overrideWord,
             };
             // Check if saved local state already matches the overridden word
             try {
-              const saved = localStorage.getItem(`kalabaz_state_${len}_${todayStr}`);
+              const saved = localStorage.getItem(getPuzzleStorageKey(len, activeDateKey));
               if (saved) {
                 const parsed: DailyGameState = JSON.parse(saved);
                 if (parsed.targetWord?.word === overrideWord) {
-                  next[len] = { ...parsed, targetWord: overrideTarget };
+                  next[len] = { ...parsed, dateKey: activeDateKey, targetWord: overrideTarget };
                   return;
                 }
               }
@@ -313,7 +378,7 @@ export default function App() {
               evaluations: [],
               status: 'playing',
               hardMode: existing?.hardMode ?? false,
-              dateKey: todayStr,
+              dateKey: activeDateKey,
             };
           });
           return changed ? next : prev;
@@ -323,18 +388,43 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [todayStr]);
+  }, [activeDateKey, isHelpOpen]);
 
   // Active game state
   const currentGame = gameStates[currentLength] || {
     wordLength: currentLength,
-    targetWord: getDailyWord(todayStr, currentLength, DAILY_WORDS[currentLength]),
+    targetWord: getDailyWord(activeDateKey, currentLength, DAILY_WORDS[currentLength]),
     guesses: [],
     evaluations: [],
     status: 'playing',
     hardMode: settings.hardMode,
-    dateKey: todayStr,
+    dateKey: activeDateKey,
   };
+
+  // Switch active board to any playable date (past archive back to launch date or today)
+  const handleSelectPlayableDate = useCallback(
+    (dateKey: string) => {
+      if (!isPlayablePuzzleDate(dateKey, todayStr)) return;
+      setActiveDateKey(dateKey);
+      setCurrentGuess('');
+      setGameStates(
+        buildGameStatesForDate(
+          dateKey,
+          dateKey === todayStr ? currentAccount?.gameStates : null,
+          settings.hardMode
+        )
+      );
+      if (dateKey === todayStr) {
+        setToastMessage('بازگشت به معمای امروز 🥦');
+      } else {
+        setToastMessage(`معمای آرشیو ${formatJalaliDateLabel(dateKey, false)} بارگذاری شد`);
+      }
+      setTimeout(() => {
+        setToastMessage(null);
+      }, 2500);
+    },
+    [todayStr, buildGameStatesForDate, currentAccount?.gameStates, settings.hardMode]
+  );
 
   // Toast message helper
   const showToast = useCallback((msg: string) => {
@@ -409,33 +499,11 @@ export default function App() {
         } catch {}
       }
 
-      setGameStates((prev) => {
-        const next = { ...prev };
-        ([4, 5, 6] as const).forEach((len) => {
-          const accState = account.gameStates?.[len];
-          const canonicalTarget = getDailyWord(todayStr, len, DAILY_WORDS[len]);
-          if (
-            accState &&
-            accState.dateKey === todayStr &&
-            accState.targetWord?.word === canonicalTarget.word
-          ) {
-            next[len] = { ...accState, targetWord: canonicalTarget };
-          } else {
-            next[len] = {
-              wordLength: len,
-              targetWord: canonicalTarget,
-              guesses: [],
-              evaluations: [],
-              status: 'playing',
-              hardMode: settings.hardMode,
-              dateKey: todayStr,
-            };
-          }
-        });
-        return next;
-      });
+      if (activeDateKey === todayStr) {
+        setGameStates(buildGameStatesForDate(todayStr, account.gameStates, settings.hardMode));
+      }
     },
-    [todayStr, settings.hardMode]
+    [activeDateKey, todayStr, buildGameStatesForDate, settings.hardMode]
   );
 
   // On initial load, fetch latest profile from SQLite/MySQL server if a session token exists
@@ -493,9 +561,74 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStatsOpen, isLoginOpen]);
 
+  // Refresh Friends List & Friend Streaks from server
+  const refreshFriendsSummary = useCallback(async () => {
+    if (!currentAccount) {
+      setFriendsSummary(null);
+      return;
+    }
+    setFriendsLoading(true);
+    try {
+      const summary = await apiFetchFriendsSummary();
+      if (summary) {
+        setFriendsSummary(summary);
+        if (summary.unreadNudges && summary.unreadNudges.length > 0) {
+          const latest = summary.unreadNudges[0];
+          showToast(`🔔 تلنگر از «${latest.fromUsername}»: ${latest.message}`);
+        }
+      }
+    } finally {
+      setFriendsLoading(false);
+    }
+  }, [currentAccount, showToast]);
+
+  // Load friends summary whenever the authenticated user changes
+  useEffect(() => {
+    if (currentAccount?.username) {
+      void refreshFriendsSummary();
+    } else {
+      setFriendsSummary(null);
+    }
+  }, [currentAccount?.username, refreshFriendsSummary]);
+
+  const handleNudgeFriend = useCallback(
+    async (targetUsername: string) => {
+      if (nudgingTarget) return;
+      setNudgingTarget(targetUsername);
+      try {
+        const res = await apiNudgeFriends({ targetUsername });
+        showToast(res.message);
+        await refreshFriendsSummary();
+      } catch (err: any) {
+        showToast(err?.message || 'خطا در ارسال تلنگر.');
+      } finally {
+        setNudgingTarget(null);
+      }
+    },
+    [nudgingTarget, refreshFriendsSummary, showToast]
+  );
+
+  const handleNudgeAllFriends = useCallback(async () => {
+    if (nudgingTarget) return;
+    setNudgingTarget('ALL');
+    try {
+      const res = await apiNudgeFriends({ nudgeAll: true });
+      showToast(res.message);
+      await refreshFriendsSummary();
+    } catch (err: any) {
+      showToast(err?.message || 'خطا در ارسال تلنگر.');
+    } finally {
+      setNudgingTarget(null);
+    }
+  }, [nudgingTarget, refreshFriendsSummary, showToast]);
+
   // Sync account updates to SQLite/MySQL backend and localStorage cache
   const syncAccountData = useCallback(
-    (updatedStats: PlayerStats, updatedGameStates: { [len: number]: DailyGameState }) => {
+    (
+      updatedStats: PlayerStats,
+      updatedGameStates: { [len: number]: DailyGameState },
+      onAfterSync?: () => void
+    ) => {
       if (!currentAccount) return;
       try {
         const accountsRaw = localStorage.getItem('kalabaz_accounts');
@@ -514,41 +647,45 @@ export default function App() {
       const knownRefPts = Number(updatedStats.referralPointsEarned) || 0;
       apiSyncUserData(updatedStats, updatedGameStates)
         .then((serverAccount) => {
-          if (!serverAccount?.stats) return;
-          const serverRefPts = Number(serverAccount.stats.referralPointsEarned) || 0;
-          if (serverRefPts > knownRefPts) {
-            const gained = serverRefPts - knownRefPts;
-            const mergedStats: PlayerStats = {
-              ...updatedStats,
-              points: Number(serverAccount.stats.points) || updatedStats.points,
-              referralsCount: serverAccount.stats.referralsCount,
-              referralPointsEarned: serverRefPts,
-            };
-            setStats(mergedStats);
-            setCurrentAccount((prev) =>
-              prev ? { ...prev, stats: mergedStats } : prev
-            );
-            showToast(
-              `🎉 دعوت موفق! +${gained.toLocaleString('fa-IR')} بذر هدیه به حساب شما اضافه شد!`
-            );
+          if (serverAccount?.stats) {
+            const serverRefPts = Number(serverAccount.stats.referralPointsEarned) || 0;
+            if (serverRefPts > knownRefPts) {
+              const gained = serverRefPts - knownRefPts;
+              const mergedStats: PlayerStats = {
+                ...updatedStats,
+                points: Number(serverAccount.stats.points) || updatedStats.points,
+                referralsCount: serverAccount.stats.referralsCount,
+                referralPointsEarned: serverRefPts,
+              };
+              setStats(mergedStats);
+              setCurrentAccount((prev) =>
+                prev ? { ...prev, stats: mergedStats } : prev
+              );
+              showToast(
+                `🎉 دعوت موفق! +${gained.toLocaleString('fa-IR')} بذر هدیه به حساب شما اضافه شد!`
+              );
+            }
           }
+          onAfterSync?.();
         })
-        .catch(() => {});
+        .catch(() => {
+          onAfterSync?.();
+        });
     },
     [currentAccount, showToast]
   );
 
-  // Save active game state and player stats locally
+  // Save active game state and player stats locally (scoped strictly to currentGame.dateKey)
   useEffect(() => {
     try {
-      if (currentGame) {
+      if (currentGame && currentGame.dateKey) {
         localStorage.setItem(
-          `kalabaz_state_${currentLength}_${todayStr}`,
+          getPuzzleStorageKey(currentLength, currentGame.dateKey),
           JSON.stringify(currentGame)
         );
       }
     } catch {}
-  }, [currentGame, currentLength, todayStr]);
+  }, [currentGame, currentLength]);
 
   useEffect(() => {
     try {
@@ -738,16 +875,18 @@ export default function App() {
     setLoginPromptReason('default');
     showToast(`خوش آمدید، ${account.username}! استریک و امتیاز شما ذخیره شد.`);
     if (wasFirstWinPrompt) {
+      setStatsModalMode('result');
       setIsStatsOpen(true);
     }
   };
 
-  // Handle Closing LoginModal (if dismissed from first_win prompt, show StatsModal so user still sees results)
+  // Handle Closing LoginModal (if dismissed from first_win prompt, show Result modal so user still sees results)
   const handleCloseLogin = () => {
     const wasFirstWinPrompt = loginPromptReason === 'first_win';
     setIsLoginOpen(false);
     setLoginPromptReason('default');
     if (wasFirstWinPrompt) {
+      setStatsModalMode('result');
       setIsStatsOpen(true);
     }
   };
@@ -757,6 +896,7 @@ export default function App() {
     localStorage.removeItem('kalabaz_current_user');
     setSessionToken(null);
     setCurrentAccount(null);
+    setFriendsSummary(null);
     setIsLoginOpen(false);
     showToast('از حساب کاربری خارج شدید.');
   };
@@ -863,18 +1003,32 @@ export default function App() {
     setCurrentGuess('');
 
     // Handle Game Conclusion (Win or Loss) or intermediate guess sync
+    const syncBoardStates = isArchiveMode
+      ? currentAccount?.gameStates || {}
+      : newGameStates;
+
     if (isWin || isLoss) {
-      const updatedStats = updateDailyStreak(
-        stats,
-        todayStr,
-        isWin,
-        newGuesses.length,
-        currentLength
-      );
+      const updatedStats = isArchiveMode
+        ? applyArchivePuzzleCompletion(
+            stats,
+            activeDateKey,
+            isWin,
+            newGuesses.length,
+            currentLength
+          )
+        : updateDailyStreak(
+            stats,
+            todayStr,
+            isWin,
+            newGuesses.length,
+            currentLength
+          );
       setStats(updatedStats);
 
-      // Sync to current account and SQLite server
-      syncAccountData(updatedStats, newGameStates);
+      // Sync to current account and SQLite server, then refresh Friend Streaks immediately
+      syncAccountData(updatedStats, syncBoardStates, () => {
+        void refreshFriendsSummary();
+      });
 
       if (isWin) {
         // Trigger push notification opt-in right inside the winning Enter/Submit user gesture
@@ -910,31 +1064,42 @@ export default function App() {
               setLoginPromptReason('first_win');
               setIsLoginOpen(true);
             } else {
+              setStatsModalMode('result');
               setIsStatsOpen(true);
             }
           }, 1500);
         }, newGuesses.length * 150);
       } else {
         setTimeout(() => {
-          showToast(`فرصت تمام شد! کلمه امروز: «${target}» بود`);
-          setTimeout(() => setIsStatsOpen(true), 1500);
+          showToast(
+            isArchiveMode
+              ? `فرصت تمام شد! کلمه ${formatJalaliDateLabel(activeDateKey, false)}: «${target}» بود`
+              : `فرصت تمام شد! کلمه امروز: «${target}» بود`
+          );
+          setTimeout(() => {
+            setStatsModalMode('result');
+            setIsStatsOpen(true);
+          }, 1500);
         }, newGuesses.length * 150);
       }
-    } else {
+    } else if (!isArchiveMode) {
       syncAccountData(stats, newGameStates);
     }
   }, [
+    activeDateKey,
     currentAccount,
     currentGame,
     currentGuess,
     currentLength,
     gameStates,
     handleAutoEnableNotifications,
+    isArchiveMode,
     settings.hardMode,
     settings.soundEnabled,
     showToast,
     stats,
     syncAccountData,
+    refreshFriendsSummary,
     todayStr,
   ]);
 
@@ -1005,10 +1170,14 @@ export default function App() {
           setHelpInitialSlide(0);
           setIsHelpOpen(true);
         }}
-        onOpenStats={() => setIsStatsOpen(true)}
+        onOpenStats={() => {
+          setStatsModalMode('streak');
+          setIsStatsOpen(true);
+        }}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => {
           setLoginPromptReason('default');
+          setProfileInitialTab('friends');
           setIsLoginOpen(true);
         }}
         onOpenContact={() => setIsContactOpen(true)}
@@ -1087,6 +1256,42 @@ export default function App() {
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Archive Past-Puzzle Active Mode Banner */}
+            {isArchiveMode && (
+              <div
+                data-testid="archive-mode-banner"
+                className={`w-full shrink-0 mb-1 mobile-landscape:col-span-2 mobile-landscape:mb-0 px-3 py-2 mobile-landscape:py-1 rounded-xl flex items-center justify-between gap-2 text-xs font-extrabold ${
+                  settings.darkMode
+                    ? 'bg-[#2a1f45] text-[#e9d5ff]'
+                    : 'bg-[#dcfce7] text-[#14532d]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <CalendarDays
+                    className={`w-4 h-4 shrink-0 ${
+                      settings.darkMode ? 'text-[#4ade80]' : 'text-[#6b21a8]'
+                    }`}
+                  />
+                  <span className="truncate">
+                    معمای آرشیو: {formatJalaliDateLabel(activeDateKey)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectPlayableDate(todayStr)}
+                  data-testid="return-to-today-btn"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black text-white shrink-0 active:scale-95 transition-colors whitespace-nowrap ${
+                    settings.darkMode
+                      ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                      : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                  }`}
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" />
+                  <span>بازگشت به امروز</span>
+                </button>
               </div>
             )}
 
@@ -1187,6 +1392,13 @@ export default function App() {
           clearPendingReferrer();
           setPendingReferrerState(null);
         }}
+        initialProfileTab={profileInitialTab}
+        friendsSummary={friendsSummary}
+        friendsLoading={friendsLoading}
+        nudgingTarget={nudgingTarget}
+        onRefreshFriends={refreshFriendsSummary}
+        onNudgeFriend={handleNudgeFriend}
+        onNudgeAll={handleNudgeAllFriends}
       />
 
       <PreGameAdModal
@@ -1199,6 +1411,8 @@ export default function App() {
       <StatsModal
         isOpen={isStatsOpen}
         onClose={() => setIsStatsOpen(false)}
+        mode={statsModalMode}
+        onChangeMode={setStatsModalMode}
         stats={stats}
         targetWord={currentGame.targetWord}
         gameStatus={currentGame.status}
@@ -1219,6 +1433,27 @@ export default function App() {
           setIsLoginOpen(true);
         }}
         onNotify={showToast}
+        friendsSummary={friendsSummary}
+        friendsLoading={friendsLoading}
+        nudgingTarget={nudgingTarget}
+        onNudgeFriend={handleNudgeFriend}
+        onNudgeAll={handleNudgeAllFriends}
+        onOpenFriendsTab={(tab) => {
+          setLoginPromptReason('default');
+          setProfileInitialTab(tab);
+          setIsLoginOpen(true);
+        }}
+        activeDateKey={activeDateKey}
+        todayDateKey={todayStr}
+        onPlayCalendarDate={handleSelectPlayableDate}
+        onReturnToToday={() => handleSelectPlayableDate(todayStr)}
+      />
+
+      <UpdateNotesModal
+        isOpen={isUpdateNotesOpen}
+        announcement={updateAnnouncement}
+        onClose={handleDismissUpdateNotes}
+        darkMode={settings.darkMode}
       />
 
       <SettingsModal

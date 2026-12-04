@@ -1,4 +1,10 @@
-import { UserAccount, PlayerStats, DailyGameState } from '../types';
+import {
+  UserAccount,
+  PlayerStats,
+  DailyGameState,
+  FriendSearchResult,
+  FriendsSummaryResponse,
+} from '../types';
 import { ensureStarterBonus, STARTING_POINTS } from '../game/wordleLogic';
 
 const TOKEN_STORAGE_KEY = 'kalabaz_session_token';
@@ -222,6 +228,145 @@ export async function apiFetchCurrentUser(): Promise<UserAccount | null> {
     return null;
   }
 }
+
+export async function apiFetchFriendsSummary(): Promise<FriendsSummaryResponse | null> {
+  const token = getSessionToken();
+  if (!token || token.startsWith('local:')) return null;
+
+  try {
+    const res = await fetch('/api/friends/summary', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json') || !res.ok) {
+      return null;
+    }
+    return (await res.json()) as FriendsSummaryResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiSearchFriends(query: string): Promise<FriendSearchResult[]> {
+  const token = getSessionToken();
+  const clean = query.trim();
+  if (!token || token.startsWith('local:') || !clean) return [];
+
+  const res = await fetch(`/api/friends/search?q=${encodeURIComponent(clean)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('سرور جستجوی دوستان در دسترس نیست.');
+  }
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || 'خطا در جستجوی دوستان.');
+  }
+  return Array.isArray(data?.results) ? (data.results as FriendSearchResult[]) : [];
+}
+
+export async function apiSendFriendRequest(
+  targetUsername: string
+): Promise<{ ok: boolean; relation: string; message: string }> {
+  const token = getSessionToken();
+  if (!token || token.startsWith('local:')) {
+    throw new Error('برای افزودن دوست، ابتدا وارد حساب کاربری آنلاین شوید.');
+  }
+  const res = await fetch('/api/friends/request', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ targetUsername }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'خطا در ارسال درخواست دوستی.');
+  }
+  return data;
+}
+
+export async function apiRespondFriendRequest(
+  requesterUsername: string,
+  action: 'accept' | 'decline'
+): Promise<{ ok: boolean; relation: string; message: string }> {
+  const token = getSessionToken();
+  if (!token || token.startsWith('local:')) {
+    throw new Error('ابتدا وارد حساب کاربری شوید.');
+  }
+  const res = await fetch('/api/friends/respond', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ requesterUsername, action }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'خطا در پاسخ به درخواست دوستی.');
+  }
+  return data;
+}
+
+export async function apiRemoveFriend(targetUsername: string): Promise<{ ok: boolean; message: string }> {
+  const token = getSessionToken();
+  if (!token || token.startsWith('local:')) {
+    throw new Error('ابتدا وارد حساب کاربری شوید.');
+  }
+  const res = await fetch('/api/friends/remove', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ targetUsername }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'خطا در حذف دوست.');
+  }
+  return data;
+}
+
+export async function apiNudgeFriends(params: {
+  targetUsername?: string;
+  nudgeAll?: boolean;
+}): Promise<{
+  ok: boolean;
+  nudgedUsernames: string[];
+  pushSent: number;
+  alreadyNudged: number;
+  alreadySolved: number;
+  message: string;
+}> {
+  const token = getSessionToken();
+  if (!token || token.startsWith('local:')) {
+    throw new Error('برای ارسال تلنگر ابتدا وارد حساب کاربری شوید.');
+  }
+  const res = await fetch('/api/friends/nudge', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'خطا در ارسال تلنگر.');
+  }
+  return data;
+}
+
 
 export async function apiSyncUserData(
   stats: PlayerStats,

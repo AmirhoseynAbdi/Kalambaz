@@ -12,14 +12,27 @@ import {
   BookOpen,
   ExternalLink,
   Bell,
+  Trophy,
+  BarChart3,
+  Users,
+  LogIn,
 } from 'lucide-react';
-import { PlayerStats, WordEntry, EvaluationResult, GameStatus, DailyGameState } from '../../types';
+import {
+  PlayerStats,
+  WordEntry,
+  EvaluationResult,
+  GameStatus,
+  DailyGameState,
+  FriendsSummaryResponse,
+} from '../../types';
 import { calculateGuessPoints, HINT_COST } from '../../game/wordleLogic';
 import { GreenSeedIcon } from '../GreenSeedIcon';
 import { KALAMBAZ_SOCIALS, TelegramIcon, XSocialIcon } from '../SocialIcons';
 import { ReferralCard } from '../ReferralCard';
 import { StreakCalendar } from '../StreakCalendar';
+import { FriendStreaksList } from '../FriendStreaksList';
 import { getStreakTier, getStreakTierLabelFa } from '../../utils/streakCalendar';
+import { formatJalaliDateLabel } from '../../utils/archivePuzzle';
 import {
   renderInstagramStoryBlob,
   buildWebShareFilePayload,
@@ -39,6 +52,8 @@ import {
 interface StatsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  mode?: 'result' | 'streak';
+  onChangeMode?: (mode: 'result' | 'streak') => void;
   stats: PlayerStats;
   targetWord?: WordEntry;
   gameStatus: GameStatus;
@@ -56,11 +71,23 @@ interface StatsModalProps {
   onEnableNotifications?: () => void;
   onOpenLogin?: () => void;
   onNotify?: (msg: string) => void;
+  friendsSummary?: FriendsSummaryResponse | null;
+  friendsLoading?: boolean;
+  nudgingTarget?: string | null;
+  onNudgeFriend?: (username: string) => void;
+  onNudgeAll?: () => void;
+  onOpenFriendsTab?: (tab: 'friends' | 'streaks') => void;
+  activeDateKey?: string;
+  todayDateKey?: string;
+  onPlayCalendarDate?: (dateKey: string) => void;
+  onReturnToToday?: () => void;
 }
 
 export const StatsModal: React.FC<StatsModalProps> = ({
   isOpen,
   onClose,
+  mode = 'streak',
+  onChangeMode,
   stats,
   targetWord,
   gameStatus,
@@ -78,7 +105,23 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   onEnableNotifications,
   onOpenLogin,
   onNotify,
+  friendsSummary = null,
+  friendsLoading = false,
+  nudgingTarget = null,
+  onNudgeFriend,
+  onNudgeAll,
+  onOpenFriendsTab,
+  activeDateKey,
+  todayDateKey,
+  onPlayCalendarDate,
+  onReturnToToday,
 }) => {
+  const isArchivePuzzle = Boolean(
+    activeDateKey && todayDateKey && activeDateKey !== todayDateKey
+  );
+  const archiveDateLabel = isArchivePuzzle && activeDateKey
+    ? formatJalaliDateLabel(activeDateKey, false)
+    : '';
   const [copied, setCopied] = useState(false);
   const [timeLeft, setTimeLeft] = useState('');
   const [igBusy, setIgBusy] = useState(false);
@@ -140,6 +183,8 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isResultMode = mode === 'result' && gameStatus !== 'playing';
+
   const winRate =
     stats.gamesPlayed > 0
       ? Math.round((stats.gamesWon / stats.gamesPlayed) * 100)
@@ -148,7 +193,6 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   const wonPointsThisGame =
     gameStatus === 'won' ? calculateGuessPoints(guesses.length, true) : 0;
 
-  // Max count for distribution scale
   const maxGuessesCount = Math.max(
     1,
     ...Object.values(stats.guessDistribution || {})
@@ -184,7 +228,10 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
   const isIosDevice = isIosSafariLike();
 
-  const tryNativeFileShare = async (blob: Blob, filename: string): Promise<'shared' | 'aborted' | 'unsupported'> => {
+  const tryNativeFileShare = async (
+    blob: Blob,
+    filename: string
+  ): Promise<'shared' | 'aborted' | 'unsupported'> => {
     try {
       const payload = buildWebShareFilePayload(blob, filename);
       const nav = navigator as Navigator & {
@@ -238,7 +285,6 @@ export const StatsModal: React.FC<StatsModalProps> = ({
     const outcome = await tryNativeFileShare(igPreview.blob, igPreview.filename);
     if (outcome === 'shared' || outcome === 'aborted') return;
 
-    // Fallback when native file share is unavailable
     triggerSafariSafePngDownload(igPreview.blob, igPreview.dataUrl, igPreview.filename);
     onNotify?.(
       isIosDevice
@@ -249,7 +295,6 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
   const handleDownloadInstagramPng = async () => {
     if (!igPreview) return;
-    // On iPhone/iPad Safari, native Share Sheet lets users tap "Save Image" straight into Photos
     if (isIosDevice) {
       const outcome = await tryNativeFileShare(igPreview.blob, igPreview.filename);
       if (outcome === 'shared' || outcome === 'aborted') return;
@@ -303,11 +348,13 @@ export const StatsModal: React.FC<StatsModalProps> = ({
       isLoggedIn,
     });
 
+  const friendStreaks = friendsSummary?.friends || [];
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="آمار و کارنامه کلمباز"
+      aria-label={isResultMode ? 'نتیجه معمای امروز کلمباز' : 'آمار و استریک کلمباز'}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-[2px] animate-fade-in"
     >
@@ -323,6 +370,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
         <div dir="rtl">
           {/* Close Button */}
           <button
+            type="button"
             onClick={onClose}
             aria-label="بستن پنجره"
             className={`absolute top-4 left-4 p-1.5 rounded-xl transition-colors ${
@@ -334,674 +382,904 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             <X className="w-5 h-5" />
           </button>
 
-          {/* Modal Header */}
-          <div className="text-center mb-4">
-            <div
-              className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl mb-2 ${
-                darkMode
-                  ? 'bg-[#2e224b] text-[#c084fc]'
-                  : 'bg-[#dcfce7] text-[#15803d]'
-              }`}
-            >
-              <Flame className="w-6 h-6 fill-current" />
-            </div>
-            <h2 className="text-xl font-bold font-['Lalezar',sans-serif]">
-              استریک، بذرها و کارنامه کلمباز
-            </h2>
-            <p
-              className={`text-xs font-semibold mt-0.5 ${
-                darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
-              }`}
-            >
-              ثبت روند پیشرفت، استریک روزانه و بذرهای راهنما
-            </p>
-          </div>
-
-          {/* Total Seeds & Hint Cost Banner */}
-          <div
-            className={`mb-4 p-3.5 rounded-2xl flex items-center justify-between ${
-              darkMode
-                ? 'bg-[#163f2a] text-[#dcfce7]'
-                : 'bg-[#f3e8ff] text-[#581c87]'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <GreenSeedIcon className="w-5 h-5 shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold">
-                  موجودی بذر شما:{' '}
-                  <span
-                    className={`text-sm font-black ${
-                      darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
-                    }`}
-                  >
-                    {totalPoints.toLocaleString('fa-IR')} بذر
-                  </span>
-                </div>
+          {/* =============================================================== */}
+          {/* MODE 1: POST-PUZZLE RESULT PAGE (Uncluttered, Meaningful, with Friend Streaks) */}
+          {/* =============================================================== */}
+          {isResultMode ? (
+            <div data-testid="puzzle-result-view" className="space-y-4">
+              {/* Result Header */}
+              <div className="text-center">
                 <div
-                  className={`text-[10px] font-bold ${
-                    darkMode ? 'text-[#bbf7d0]' : 'text-[#6b21a8]'
+                  className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl mb-2 ${
+                    gameStatus === 'won'
+                      ? darkMode
+                        ? 'bg-[#16422b] text-[#4ade80]'
+                        : 'bg-[#dcfce7] text-[#15803d]'
+                      : darkMode
+                      ? 'bg-[#2e224b] text-[#c084fc]'
+                      : 'bg-[#f3e8ff] text-[#7e22ce]'
                   }`}
                 >
-                  هر راهنمای حرف سبز: {HINT_COST.toLocaleString('fa-IR')} بذر
+                  <Trophy className="w-6 h-6" />
                 </div>
+                <h2 className="text-xl font-bold font-['Lalezar',sans-serif]">
+                  {isArchivePuzzle
+                    ? gameStatus === 'won'
+                      ? `آفرین! معمای ${archiveDateLabel} حل شد`
+                      : `معمای ${archiveDateLabel} به پایان رسید`
+                    : gameStatus === 'won'
+                    ? 'آفرین! معمای امروز حل شد'
+                    : 'فرصت امروز تمام شد'}
+                </h2>
+                <p
+                  className={`text-xs font-bold mt-1 tabular-nums ${
+                    darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
+                  }`}
+                >
+                  {gameStatus === 'won' ? (
+                    <>
+                      <span>
+                        حل در {guesses.length.toLocaleString('fa-IR')} از ۶ حدس
+                      </span>
+                      {wonPointsThisGame > 0 && (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5 opacity-60">
+                            ·
+                          </span>
+                          <span className={darkMode ? 'text-[#86efac]' : 'text-[#15803d]'}>
+                            +{wonPointsThisGame.toLocaleString('fa-IR')} بذر جایزه
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <span>
+                      کلمه {wordLength.toLocaleString('fa-IR')} حرفی{' '}
+                      {isArchivePuzzle ? archiveDateLabel : 'امروز'}
+                    </span>
+                  )}
+                </p>
               </div>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ${
-                darkMode
-                  ? 'bg-[#15803d] text-white'
-                  : 'bg-[#7e22ce] text-white'
-              }`}
-            >
-              <Lightbulb className="w-3.5 h-3.5 text-[#fde047] fill-[#fde047]" />
-              <span>
-                {Math.floor(totalPoints / HINT_COST).toLocaleString('fa-IR')} راهنما
-              </span>
-            </span>
-          </div>
 
-          {/* Word Reveal Card (when game completed) */}
-          {gameStatus !== 'playing' && targetWord && (
-            <div
-              className={`mb-4 p-4 rounded-2xl text-center ${
-                darkMode ? 'bg-[#2a1f45]' : 'bg-[#eefaf2]'
-              }`}
-            >
-              <span
-                className={`text-[11px] font-extrabold ${
-                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+              {/* Word Reveal + Dictionary + Share Actions */}
+              {targetWord && (
+                <div
+                  className={`p-4 rounded-2xl text-center ${
+                    darkMode ? 'bg-[#2a1f45]' : 'bg-[#eefaf2]'
+                  }`}
+                >
+                  <span
+                    className={`text-[11px] font-extrabold ${
+                      darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                    }`}
+                  >
+                    کلمه {wordLength.toLocaleString('fa-IR')} حرفی{' '}
+                    {isArchivePuzzle ? archiveDateLabel : 'امروز'}
+                  </span>
+                  <h3 className="text-3xl font-black font-['Lalezar',sans-serif] my-1.5 tracking-wide">
+                    {targetWord.word}
+                  </h3>
+
+                  {/* Definition Button + Expandable Persian Dictionary Card */}
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      onClick={handleToggleDefinition}
+                      disabled={defLoading}
+                      aria-expanded={defOpen}
+                      aria-label="مشاهده معنی کلمه در فرهنگ لغت"
+                      className={`w-full px-3 py-2 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition-colors ${
+                        darkMode
+                          ? 'bg-[#38295c] hover:bg-[#463473] text-[#e9d5ff]'
+                          : 'bg-white hover:bg-[#dcfce7] text-[#14532d] shadow-xs'
+                      }`}
+                    >
+                      {defLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{defOpen ? 'بستن معنی کلمه' : 'معنی کلمه در فرهنگ لغت'}</span>
+                    </button>
+
+                    {defOpen && (
+                      <div
+                        role="region"
+                        aria-label="معنی کلمه از فرهنگ لغت فارسی"
+                        className={`mt-2.5 p-3 rounded-xl text-right ${
+                          darkMode
+                            ? 'bg-[#171126] text-[#f5f3ff]'
+                            : 'bg-white text-[#14532d] shadow-xs'
+                        }`}
+                      >
+                        {defLoading ? (
+                          <div className="flex items-center justify-center gap-2 py-2 text-xs font-bold opacity-80">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>در حال دریافت معنی «{targetWord.word}»…</span>
+                          </div>
+                        ) : definitionData ? (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-black text-sm">{definitionData.word}</span>
+                                {definitionData.partOfSpeech && (
+                                  <span
+                                    className={`text-[11px] font-bold ${
+                                      darkMode ? 'text-[#c4b5fd]' : 'text-[#6b21a8]'
+                                    }`}
+                                  >
+                                    · {definitionData.partOfSpeech}
+                                  </span>
+                                )}
+                                {definitionData.pronunciation && (
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                                    }`}
+                                  >
+                                    · {definitionData.pronunciation}
+                                  </span>
+                                )}
+                              </div>
+                              <a
+                                href={definitionData.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`inline-flex items-center gap-1 text-[10px] font-bold hover:underline ${
+                                  darkMode ? 'text-[#a78bfa]' : 'text-[#7e22ce]'
+                                }`}
+                              >
+                                <span>{definitionData.sourceLabel}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+
+                            <ol className="space-y-1.5 text-xs font-medium leading-relaxed">
+                              {definitionData.definitions.map((item, idx) => (
+                                <li key={idx} className="flex items-start gap-1.5">
+                                  <span
+                                    className={`font-black shrink-0 ${
+                                      darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                                    }`}
+                                  >
+                                    {(idx + 1).toLocaleString('fa-IR')}.
+                                  </span>
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        ) : (
+                          <div className="text-center space-y-2 py-1">
+                            <p className="text-xs font-semibold opacity-85">
+                              {defError || 'معنی این کلمه یافت نشد.'}
+                            </p>
+                            <a
+                              href={`https://fa.wiktionary.org/wiki/${encodeURIComponent(targetWord.word)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`inline-flex items-center gap-1 text-[11px] font-extrabold hover:underline ${
+                                darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                              }`}
+                            >
+                              <span>جستجو در ویکی‌واژه فارسی</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Share Actions */}
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenInstagramShare}
+                      disabled={igBusy}
+                      aria-label="ساخت تصویر نتیجه بدون حروف برای اینستاگرام"
+                      className="px-3 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-sm bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {igBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Instagram className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>تصویر اینستاگرام</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      className={`px-3 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm whitespace-nowrap ${
+                        darkMode
+                          ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                          : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                      }`}
+                    >
+                      <Share2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{copied ? 'کپی شد! 🎉' : 'کپی نتیجه متنی'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Spoiler-Free Instagram Story Picture Preview */}
+              {igPreview && (
+                <div
+                  ref={igPreviewRef}
+                  className={`p-3.5 rounded-2xl ${
+                    darkMode ? 'bg-[#171126]' : 'bg-[#f5f3ff]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                      <Instagram className="w-4 h-4 text-[#f472b6] shrink-0" />
+                      <span>تصویر بدون حروف (آماده استوری اینستاگرام)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIgPreview(null)}
+                      aria-label="بستن پیش‌نمایش تصویر اینستاگرام"
+                      className={`p-1 rounded-lg transition-colors ${
+                        darkMode
+                          ? 'hover:bg-white/10 text-[#c4b5fd]'
+                          : 'hover:bg-black/5 text-[#581c87]'
+                      }`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex justify-center mb-3">
+                    <img
+                      src={igPreview.dataUrl}
+                      alt="پیش‌نمایش تصویر نتیجه اینستاگرام کلمباز"
+                      className="kalambaz-saveable-img max-h-[320px] w-auto rounded-2xl shadow-lg shadow-black/40"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleNativeInstagramShare}
+                      className="py-2.5 px-3 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 shadow-sm whitespace-nowrap"
+                    >
+                      <Instagram className="w-4 h-4 shrink-0" />
+                      <span>ارسال به اینستاگرام</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadInstagramPng}
+                      className={`py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors whitespace-nowrap ${
+                        darkMode
+                          ? 'bg-[#2e224b] hover:bg-[#3c2d62] text-white'
+                          : 'bg-[#15803d] hover:bg-[#166534] text-white'
+                      }`}
+                    >
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>{isIosDevice ? 'ذخیره در گالری' : 'دانلود تصویر (PNG)'}</span>
+                    </button>
+                  </div>
+                  {isIosDevice && (
+                    <p
+                      className={`mt-2 text-[10px] font-semibold text-center leading-relaxed ${
+                        darkMode ? 'text-[#c4b5fd]' : 'text-[#581c87]'
+                      }`}
+                    >
+                      نکته آیفون: می‌توانید روی تصویر بالا نگه دارید و «Save to Photos» را بزنید.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Friend Streaks Section right after finishing a puzzle */}
+              <div
+                data-testid="result-friend-streaks"
+                className={`p-3.5 rounded-2xl space-y-2.5 ${
+                  darkMode ? 'bg-[#2a1f45]/75' : 'bg-[#f5f3ff]'
                 }`}
               >
-                {gameStatus === 'won' ? '🎉 آفرین! کلمه امروز:' : 'کلمه امروز کلمباز:'}
-              </span>
-              <h3 className="text-2xl font-black font-['Lalezar',sans-serif] my-1 tracking-wide">
-                {targetWord.word}
-              </h3>
-              <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
-                <span
-                  className={`inline-block px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${
-                    darkMode
-                      ? 'bg-[#163f2a] text-[#a7f3d0]'
-                      : 'bg-[#15803d] text-white'
-                  }`}
-                >
-                  کلمه {wordLength.toLocaleString('fa-IR')} حرفی
-                </span>
-                {wonPointsThisGame > 0 && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${
-                      darkMode
-                        ? 'bg-[#15803d] text-white'
-                        : 'bg-[#dcfce7] text-[#14532d]'
-                    }`}
-                  >
-                    <GreenSeedIcon className="w-3 h-3" />
-                    <span>+{wonPointsThisGame.toLocaleString('fa-IR')} بذر جایزه!</span>
-                  </span>
-                )}
-              </div>
-
-              {/* Definition Button + Expandable Persian Dictionary Card */}
-              <div className="mt-3">
-                <button
-                  type="button"
-                  onClick={handleToggleDefinition}
-                  disabled={defLoading}
-                  aria-expanded={defOpen}
-                  aria-label="مشاهده معنی کلمه در فرهنگ لغت"
-                  className={`w-full px-3 py-2 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition-colors ${
-                    darkMode
-                      ? 'bg-[#38295c] hover:bg-[#463473] text-[#e9d5ff]'
-                      : 'bg-white hover:bg-[#dcfce7] text-[#14532d] shadow-xs'
-                  }`}
-                >
-                  {defLoading ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Flame
+                      className={`w-4 h-4 fill-current shrink-0 ${
+                        darkMode ? 'text-[#fbbf24]' : 'text-[#d97706]'
+                      }`}
+                    />
+                    <h4 className="text-xs sm:text-sm font-extrabold">استریک با دوستان</h4>
+                  </div>
+                  {isLoggedIn && onOpenFriendsTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenFriendsTab(friendStreaks.length > 0 ? 'streaks' : 'friends');
+                      }}
+                      className={`text-[11px] font-extrabold hover:underline whitespace-nowrap ${
+                        darkMode ? 'text-[#86efac]' : 'text-[#7e22ce]'
+                      }`}
+                    >
+                      {friendStreaks.length > 0 ? 'همه دوستان ←' : 'افزودن دوست +'}
+                    </button>
                   )}
-                  <span>{defOpen ? 'بستن معنی کلمه' : 'معنی کلمه در فرهنگ لغت'}</span>
-                </button>
+                </div>
 
-                {defOpen && (
+                {isLoggedIn ? (
+                  <FriendStreaksList
+                    friends={friendStreaks}
+                    loading={friendsLoading}
+                    darkMode={darkMode}
+                    compact
+                    nudgingTarget={nudgingTarget}
+                    onNudgeFriend={(target) => onNudgeFriend?.(target)}
+                    onNudgeAll={() => onNudgeAll?.()}
+                    onOpenAddFriends={
+                      onOpenFriendsTab
+                        ? () => {
+                            onClose();
+                            onOpenFriendsTab('friends');
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
                   <div
-                    role="region"
-                    aria-label="معنی کلمه از فرهنگ لغت فارسی"
-                    className={`mt-2.5 p-3 rounded-xl text-right ${
-                      darkMode
-                        ? 'bg-[#171126] text-[#f5f3ff]'
-                        : 'bg-white text-[#14532d] shadow-xs'
+                    className={`p-3 rounded-xl flex items-center justify-between gap-2.5 ${
+                      darkMode ? 'bg-[#171126] text-[#e9d5ff]' : 'bg-white text-[#14532d]'
                     }`}
                   >
-                    {defLoading ? (
-                      <div className="flex items-center justify-center gap-2 py-2 text-xs font-bold opacity-80">
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>در حال دریافت معنی «{targetWord.word}»…</span>
-                      </div>
-                    ) : definitionData ? (
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-black text-sm">{definitionData.word}</span>
-                            {definitionData.partOfSpeech && (
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
-                                  darkMode
-                                    ? 'bg-[#2e224b] text-[#c4b5fd]'
-                                    : 'bg-[#f3e8ff] text-[#6b21a8]'
-                                }`}
-                              >
-                                {definitionData.partOfSpeech}
-                              </span>
-                            )}
-                            {definitionData.pronunciation && (
-                              <span
-                                className={`text-[11px] font-semibold ${
-                                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
-                                }`}
-                              >
-                                {definitionData.pronunciation}
-                              </span>
-                            )}
-                          </div>
-                          <a
-                            href={definitionData.sourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold hover:underline ${
-                              darkMode ? 'text-[#a78bfa]' : 'text-[#7e22ce]'
-                            }`}
-                          >
-                            <span>{definitionData.sourceLabel}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </div>
-
-                        <ol className="space-y-1.5 text-xs font-medium leading-relaxed">
-                          {definitionData.definitions.map((item, idx) => (
-                            <li key={idx} className="flex items-start gap-1.5">
-                              <span
-                                className={`font-black shrink-0 ${
-                                  darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
-                                }`}
-                              >
-                                {(idx + 1).toLocaleString('fa-IR')}.
-                              </span>
-                              <span>{item}</span>
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    ) : (
-                      <div className="text-center space-y-2 py-1">
-                        <p className="text-xs font-semibold opacity-85">
-                          {defError || 'معنی این کلمه یافت نشد.'}
-                        </p>
-                        <a
-                          href={`https://fa.wiktionary.org/wiki/${encodeURIComponent(targetWord.word)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`inline-flex items-center gap-1 text-[11px] font-extrabold hover:underline ${
-                            darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
-                          }`}
-                        >
-                          <span>جستجو در ویکی‌واژه فارسی</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Users className="w-4 h-4 shrink-0 text-[#86efac]" />
+                      <span className="text-[11px] font-bold leading-snug">
+                        برای ساخت استریک مشترک با دوستان وارد حساب شوید
+                      </span>
+                    </div>
+                    {onOpenLogin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenLogin();
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold text-white shrink-0 whitespace-nowrap ${
+                          darkMode
+                            ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                            : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                        }`}
+                      >
+                        <LogIn className="w-3 h-3 shrink-0" />
+                        <span>ورود</span>
+                      </button>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Quick Share Actions directly under completed puzzle */}
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenInstagramShare}
-                  disabled={igBusy}
-                  aria-label="ساخت تصویر نتیجه بدون حروف برای اینستاگرام"
-                  className="px-3 py-2 rounded-xl text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-sm bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 disabled:opacity-60"
-                >
-                  {igBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <Instagram className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>تصویر اینستاگرام</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShare}
-                  className={`px-3 py-2 rounded-xl text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm ${
-                    darkMode
-                      ? 'bg-[#16a34a] hover:bg-[#15803d]'
-                      : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
-                  }`}
-                >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{copied ? 'کپی شد! 🎉' : 'کپی نتیجه متنی'}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* One-tap Daily Push Notification Activation Card (shown after 1 win or login if not yet enabled) */}
-          {showNotificationCta && (
-            <div
-              className={`mb-4 p-3 rounded-2xl flex items-center justify-between gap-2.5 ${
-                darkMode
-                  ? 'bg-[#2a1f45] text-[#f5f3ff]'
-                  : 'bg-[#f3e8ff] text-[#581c87]'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
+              {/* One-tap Daily Push Notification Activation Card (only if eligible) */}
+              {showNotificationCta && (
                 <div
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  className={`p-3 rounded-2xl flex items-center justify-between gap-2.5 ${
                     darkMode
-                      ? 'bg-[#163f2a] text-[#86efac]'
-                      : 'bg-[#15803d] text-white'
+                      ? 'bg-[#2a1f45] text-[#f5f3ff]'
+                      : 'bg-[#f3e8ff] text-[#581c87]'
                   }`}
                 >
-                  <Bell className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold truncate">
-                    اعلان یادآور کلمه روزانه
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                        darkMode
+                          ? 'bg-[#163f2a] text-[#86efac]'
+                          : 'bg-[#15803d] text-white'
+                      }`}
+                    >
+                      <Bell className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">
+                        اعلان یادآور کلمه روزانه و تلنگر دوستان
+                      </div>
+                      <div
+                        className={`text-[10px] font-semibold leading-snug ${
+                          darkMode ? 'text-[#c4b5fd]' : 'text-[#6b21a8]'
+                        }`}
+                      >
+                        از کلمه‌های جدید و تلنگر دوستانتان باخبر شوید
+                      </div>
+                    </div>
                   </div>
-                  <div
-                    className={`text-[10px] font-semibold leading-snug ${
-                      darkMode ? 'text-[#c4b5fd]' : 'text-[#6b21a8]'
+                  <button
+                    type="button"
+                    onClick={onEnableNotifications}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold text-white shrink-0 active:scale-95 transition-colors whitespace-nowrap ${
+                      darkMode
+                        ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                        : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
                     }`}
                   >
-                    با انتشار معماهای جدید، بلافاصله باخبر شوید
-                  </div>
+                    فعال‌سازی
+                  </button>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={onEnableNotifications}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold text-white shrink-0 active:scale-95 transition-colors ${
-                  darkMode
-                    ? 'bg-[#16a34a] hover:bg-[#15803d]'
-                    : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+              )}
+
+              {/* Clean Footer: Countdown (or Back to Today in Archive) + Switch to Streak/Stats */}
+              <div
+                className={`pt-3.5 border-t flex items-center justify-between gap-2 flex-wrap ${
+                  darkMode ? 'border-white/8' : 'border-emerald-950/8'
                 }`}
               >
-                فعال‌سازی
-              </button>
-            </div>
-          )}
+                {isArchivePuzzle && onReturnToToday ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onReturnToToday();
+                      onClose();
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold text-white transition-colors whitespace-nowrap shrink-0 ${
+                      darkMode
+                        ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                        : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                    }`}
+                  >
+                    <span>بازگشت به معمای امروز</span>
+                  </button>
+                ) : (
+                  <div
+                    className={`flex items-center gap-1.5 text-xs font-bold ${
+                      darkMode ? 'text-[#d8c7f0]' : 'text-[#14532d]'
+                    }`}
+                  >
+                    <Clock
+                      className={`w-4 h-4 shrink-0 ${
+                        darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
+                      }`}
+                    />
+                    <span>کلمه بعدی:</span>
+                    <span className="font-mono font-extrabold tracking-wider tabular-nums">
+                      {timeLeft}
+                    </span>
+                  </div>
+                )}
 
-          {/* Spoiler-Free Instagram Story Picture Preview */}
-          {igPreview && (
-            <div
-              ref={igPreviewRef}
-              className={`mb-4 p-3.5 rounded-2xl ${
-                darkMode ? 'bg-[#171126]' : 'bg-[#f5f3ff]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold">
-                  <Instagram className="w-4 h-4 text-[#f472b6] shrink-0" />
-                  <span>تصویر بدون حروف (آماده استوری اینستاگرام)</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIgPreview(null)}
-                  aria-label="بستن پیش‌نمایش تصویر اینستاگرام"
-                  className={`p-1 rounded-lg transition-colors ${
+                {onChangeMode && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeMode('streak')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
+                      darkMode
+                        ? 'bg-[#2e224b] hover:bg-[#3c2d62] text-[#e9d5ff]'
+                        : 'bg-[#eefaf2] hover:bg-[#dcfce7] text-[#14532d]'
+                    }`}
+                  >
+                    <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                    <span>آمار و استریک</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* =============================================================== */
+            /* MODE 2: STREAK & STATS PAGE (Opened from Header Streak Flame)   */
+            /* =============================================================== */
+            <div data-testid="streak-stats-view">
+              {/* Modal Header */}
+              <div className="text-center mb-4">
+                <div
+                  className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl mb-2 ${
                     darkMode
-                      ? 'hover:bg-white/10 text-[#c4b5fd]'
-                      : 'hover:bg-black/5 text-[#581c87]'
+                      ? 'bg-[#2e224b] text-[#c084fc]'
+                      : 'bg-[#dcfce7] text-[#15803d]'
                   }`}
                 >
-                  <X className="w-4 h-4" />
-                </button>
+                  <Flame className="w-6 h-6 fill-current" />
+                </div>
+                <h2 className="text-xl font-bold font-['Lalezar',sans-serif]">
+                  استریک، بذرها و کارنامه کلمباز
+                </h2>
+                <p
+                  className={`text-xs font-semibold mt-0.5 ${
+                    darkMode ? 'text-[#c4b5fd]' : 'text-[#166534]'
+                  }`}
+                >
+                  ثبت روند پیشرفت، استریک روزانه و بذرهای راهنما
+                </p>
               </div>
 
-              <div className="flex justify-center mb-3">
-                <img
-                  src={igPreview.dataUrl}
-                  alt="پیش‌نمایش تصویر نتیجه اینستاگرام کلمباز"
-                  className="kalambaz-saveable-img max-h-[320px] w-auto rounded-2xl shadow-lg shadow-black/40"
+              {/* Total Seeds & Hint Cost Banner */}
+              <div
+                className={`mb-4 p-3.5 rounded-2xl flex items-center justify-between ${
+                  darkMode
+                    ? 'bg-[#163f2a] text-[#dcfce7]'
+                    : 'bg-[#f3e8ff] text-[#581c87]'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <GreenSeedIcon className="w-5 h-5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-extrabold">
+                      موجودی بذر شما:{' '}
+                      <span
+                        className={`text-sm font-black tabular-nums ${
+                          darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
+                        }`}
+                      >
+                        {totalPoints.toLocaleString('fa-IR')} بذر
+                      </span>
+                    </div>
+                    <div
+                      className={`text-[10px] font-bold ${
+                        darkMode ? 'text-[#bbf7d0]' : 'text-[#6b21a8]'
+                      }`}
+                    >
+                      هر راهنمای حرف سبز: {HINT_COST.toLocaleString('fa-IR')} بذر
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold tabular-nums ${
+                    darkMode
+                      ? 'bg-[#15803d] text-white'
+                      : 'bg-[#7e22ce] text-white'
+                  }`}
+                >
+                  <Lightbulb className="w-3.5 h-3.5 text-[#fde047] fill-[#fde047]" />
+                  <span>
+                    {Math.floor(totalPoints / HINT_COST).toLocaleString('fa-IR')} راهنما
+                  </span>
+                </span>
+              </div>
+
+              {/* Stats 4-Grid */}
+              <div className="grid grid-cols-4 gap-2 text-center mb-4">
+                <div
+                  className={`p-2.5 rounded-xl ${
+                    darkMode ? 'bg-[#2a1f45]' : 'bg-[#eefaf2]'
+                  }`}
+                >
+                  <span
+                    className={`block text-xl sm:text-2xl font-black tabular-nums ${
+                      darkMode ? 'text-[#d8b4fe]' : 'text-[#15803d]'
+                    }`}
+                  >
+                    {stats.gamesPlayed.toLocaleString('fa-IR')}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      darkMode ? 'text-[#e9d5ff]' : 'text-[#14532d]'
+                    }`}
+                  >
+                    بازی‌ها
+                  </span>
+                </div>
+
+                <div
+                  className={`p-2.5 rounded-xl ${
+                    darkMode ? 'bg-[#163a2c]' : 'bg-[#dcfce7]'
+                  }`}
+                >
+                  <span
+                    className={`block text-xl sm:text-2xl font-black tabular-nums ${
+                      darkMode ? 'text-[#86efac]' : 'text-[#166534]'
+                    }`}
+                  >
+                    {winRate.toLocaleString('fa-IR')}٪
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      darkMode ? 'text-[#d1fae5]' : 'text-[#14532d]'
+                    }`}
+                  >
+                    درصد برد
+                  </span>
+                </div>
+
+                {(() => {
+                  const currentTier = getStreakTier(stats.currentStreak);
+                  const tierLabel = getStreakTierLabelFa(currentTier);
+                  const cardClass =
+                    currentTier === 'plasma'
+                      ? 'animate-streak-plasma text-white'
+                      : currentTier === 'diamond'
+                      ? 'bg-gradient-to-br from-[#67e8f9] via-[#22d3ee] to-[#0284c7] text-[#082f49]'
+                      : currentTier === 'gold'
+                      ? 'bg-gradient-to-br from-[#fde047] via-[#f59e0b] to-[#d97706] text-[#1c1003]'
+                      : currentTier === 'silver'
+                      ? 'bg-gradient-to-br from-[#f8fafc] via-[#cbd5e1] to-[#94a3b8] text-[#0f172a]'
+                      : currentTier === 'green'
+                      ? darkMode
+                        ? 'bg-[#164a2d] text-[#dcfce7]'
+                        : 'bg-[#bbf7d0] text-[#14532d]'
+                      : darkMode
+                      ? 'bg-[#16422b]'
+                      : 'bg-[#ede9fe]';
+                  const numClass =
+                    currentTier === 'plasma'
+                      ? 'text-white'
+                      : currentTier === 'diamond' ||
+                        currentTier === 'gold' ||
+                        currentTier === 'silver'
+                      ? 'text-current'
+                      : currentTier === 'green'
+                      ? darkMode
+                        ? 'text-[#4ade80]'
+                        : 'text-[#15803d]'
+                      : darkMode
+                      ? 'text-[#86efac]'
+                      : 'text-[#6b21a8]';
+
+                  return (
+                    <div className={`p-2.5 rounded-xl ${cardClass}`}>
+                      <span
+                        className={`block text-xl sm:text-2xl font-black tabular-nums ${numClass}`}
+                      >
+                        {stats.currentStreak.toLocaleString('fa-IR')}
+                      </span>
+                      <span className="text-[10px] font-extrabold block leading-tight">
+                        {tierLabel ? `استریک ${tierLabel}` : 'استریک روزانه'}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                <div
+                  className={`p-2.5 rounded-xl ${
+                    darkMode ? 'bg-[#262b45]' : 'bg-[#eefaf2]'
+                  }`}
+                >
+                  <span
+                    className={`block text-xl sm:text-2xl font-black tabular-nums ${
+                      darkMode ? 'text-[#c4b5fd]' : 'text-[#15803d]'
+                    }`}
+                  >
+                    {stats.maxStreak.toLocaleString('fa-IR')}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      darkMode ? 'text-[#ddd6fe]' : 'text-[#14532d]'
+                    }`}
+                  >
+                    بیشترین
+                  </span>
+                </div>
+              </div>
+
+              {/* Calendar View of Completed Daily Puzzles & Playable Archive */}
+              <StreakCalendar
+                stats={stats}
+                gameStates={gameStates}
+                darkMode={darkMode}
+                activeDateKey={activeDateKey}
+                onPlayDate={
+                  onPlayCalendarDate
+                    ? (dateKey) => {
+                        onPlayCalendarDate(dateKey);
+                        onClose();
+                      }
+                    : undefined
+                }
+              />
+
+              {/* Note on Streak preservation */}
+              <div
+                className={`flex items-start gap-2 p-3 rounded-xl text-[11px] font-semibold leading-relaxed mb-4 ${
+                  darkMode
+                    ? 'bg-[#17362b] text-[#d1fae5]'
+                    : 'bg-[#dcfce7] text-[#14532d]'
+                }`}
+              >
+                <Sparkles
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
+                  }`}
+                />
+                <span>
+                  <strong>جدول پاداش بذرها:</strong> هرچه در حدس‌های کمتری کلمه را پیدا کنید، بذر بیشتری می‌گیرید (حدس اول:{' '}
+                  {calculateGuessPoints(1, true).toLocaleString('fa-IR')} بذر تا حدس ششم:{' '}
+                  {calculateGuessPoints(6, true).toLocaleString('fa-IR')} بذر).
+                </span>
+              </div>
+
+              {/* Guess Distribution Bars */}
+              <div className="mb-5">
+                <h4 className="text-xs font-extrabold mb-2.5">
+                  توزیع تعداد حدس‌ها و پاداش هر مرحله:
+                </h4>
+                <div className="space-y-1.5 text-xs">
+                  {[1, 2, 3, 4, 5, 6].map((attemptNum) => {
+                    const count = stats.guessDistribution[attemptNum] || 0;
+                    const percentage = Math.round((count / maxGuessesCount) * 100);
+                    const isCurrentAttempt =
+                      gameStatus === 'won' && guesses.length === attemptNum;
+                    const isEvenBar = attemptNum % 2 === 0;
+                    const ptsForAttempt = calculateGuessPoints(attemptNum, true);
+
+                    return (
+                      <div key={attemptNum} className="flex items-center gap-2">
+                        <span className="w-4 text-center font-extrabold text-xs tabular-nums">
+                          {attemptNum.toLocaleString('fa-IR')}
+                        </span>
+                        <div
+                          className={`flex-1 rounded-lg overflow-hidden h-5 flex items-center ${
+                            darkMode ? 'bg-[#171126]' : 'bg-[#dff5e7]'
+                          }`}
+                        >
+                          <div
+                            style={{ width: `${Math.max(8, percentage)}%` }}
+                            className={`h-full flex items-center justify-end px-2 text-[11px] font-extrabold text-white transition-all duration-300 tabular-nums ${
+                              isCurrentAttempt
+                                ? darkMode
+                                  ? 'bg-[#16a34a]'
+                                  : 'bg-[#7e22ce]'
+                                : count > 0
+                                ? isEvenBar
+                                  ? darkMode
+                                    ? 'bg-[#7e22ce]'
+                                    : 'bg-[#15803d]'
+                                  : darkMode
+                                  ? 'bg-[#15803d]'
+                                  : 'bg-[#7e22ce]'
+                                : darkMode
+                                ? 'bg-[#2e224b] text-[#c4b5fd]'
+                                : 'bg-[#bbf7d0] text-[#14532d]'
+                            }`}
+                          >
+                            {count.toLocaleString('fa-IR')}
+                          </div>
+                        </div>
+                        <span
+                          className={`w-[68px] whitespace-nowrap text-left font-mono text-[10px] font-extrabold shrink-0 tabular-nums ${
+                            darkMode ? 'text-[#bef264]' : 'text-[#6b21a8]'
+                          }`}
+                        >
+                          +{ptsForAttempt.toLocaleString('fa-IR')} بذر
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* One-tap Daily Push Notification Activation Card */}
+              {showNotificationCta && (
+                <div
+                  className={`mb-4 p-3 rounded-2xl flex items-center justify-between gap-2.5 ${
+                    darkMode
+                      ? 'bg-[#2a1f45] text-[#f5f3ff]'
+                      : 'bg-[#f3e8ff] text-[#581c87]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                        darkMode
+                          ? 'bg-[#163f2a] text-[#86efac]'
+                          : 'bg-[#15803d] text-white'
+                      }`}
+                    >
+                      <Bell className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold truncate">
+                        اعلان یادآور کلمه روزانه
+                      </div>
+                      <div
+                        className={`text-[10px] font-semibold leading-snug ${
+                          darkMode ? 'text-[#c4b5fd]' : 'text-[#6b21a8]'
+                        }`}
+                      >
+                        با انتشار معماهای جدید، بلافاصله باخبر شوید
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onEnableNotifications}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold text-white shrink-0 active:scale-95 transition-colors whitespace-nowrap ${
+                      darkMode
+                        ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                        : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                    }`}
+                  >
+                    فعال‌سازی
+                  </button>
+                </div>
+              )}
+
+              {/* Referral Link Card */}
+              <div className="mb-4">
+                <ReferralCard
+                  username={isLoggedIn ? username : undefined}
+                  referralsCount={stats.referralsCount || 0}
+                  referralPointsEarned={stats.referralPointsEarned || 0}
+                  darkMode={darkMode}
+                  onOpenLogin={
+                    onOpenLogin
+                      ? () => {
+                          onClose();
+                          onOpenLogin();
+                        }
+                      : undefined
+                  }
+                  onNotify={onNotify}
+                  compact
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleNativeInstagramShare}
-                  className="py-2.5 px-3 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 shadow-sm"
-                >
-                  <Instagram className="w-4 h-4 shrink-0" />
-                  <span>ارسال به اینستاگرام</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadInstagramPng}
-                  className={`py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors ${
-                    darkMode
-                      ? 'bg-[#2e224b] hover:bg-[#3c2d62] text-white'
-                      : 'bg-[#15803d] hover:bg-[#166534] text-white'
-                  }`}
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>{isIosDevice ? 'ذخیره در گالری' : 'دانلود تصویر (PNG)'}</span>
-                </button>
+              {/* Social Channels Strip (Telegram & X) */}
+              <div
+                className={`mb-4 p-3.5 rounded-2xl ${
+                  darkMode
+                    ? 'bg-[#171126] text-[#f5f3ff]'
+                    : 'bg-[#eefaf2] text-[#14532d]'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold text-center mb-2">
+                  کلمباز را در تلگرام و ایکس دنبال کنید:
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={KALAMBAZ_SOCIALS.telegram.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-extrabold transition-colors"
+                  >
+                    <TelegramIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span dir="ltr" className="font-mono text-[11px] truncate">
+                      {KALAMBAZ_SOCIALS.telegram.handle}
+                    </span>
+                  </a>
+                  <a
+                    href={KALAMBAZ_SOCIALS.x.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-extrabold transition-colors"
+                  >
+                    <XSocialIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span dir="ltr" className="font-mono text-[11px] truncate">
+                      {KALAMBAZ_SOCIALS.x.handle}
+                    </span>
+                  </a>
+                </div>
               </div>
-              {isIosDevice && (
-                <p
-                  className={`mt-2 text-[10px] font-semibold text-center leading-relaxed ${
-                    darkMode ? 'text-[#c4b5fd]' : 'text-[#581c87]'
+
+              {/* Footer: Countdown & Optional Shortcut to Today's Finished Puzzle Result */}
+              <div
+                className={`pt-3.5 border-t flex flex-col sm:flex-row items-center justify-between gap-3 ${
+                  darkMode ? 'border-white/8' : 'border-emerald-950/8'
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-2 text-xs font-bold ${
+                    darkMode ? 'text-[#d8c7f0]' : 'text-[#14532d]'
                   }`}
                 >
-                  نکته آیفون: می‌توانید روی تصویر بالا نگه دارید و «Save to Photos» را بزنید.
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Stats 4-Grid */}
-          <div className="grid grid-cols-4 gap-2 text-center mb-4">
-            <div
-              className={`p-2.5 rounded-xl ${
-                darkMode ? 'bg-[#2a1f45]' : 'bg-[#eefaf2]'
-              }`}
-            >
-              <span
-                className={`block text-xl sm:text-2xl font-black ${
-                  darkMode ? 'text-[#d8b4fe]' : 'text-[#15803d]'
-                }`}
-              >
-                {stats.gamesPlayed.toLocaleString('fa-IR')}
-              </span>
-              <span
-                className={`text-[10px] font-bold ${
-                  darkMode ? 'text-[#e9d5ff]' : 'text-[#14532d]'
-                }`}
-              >
-                بازی‌ها
-              </span>
-            </div>
-
-            <div
-              className={`p-2.5 rounded-xl ${
-                darkMode ? 'bg-[#163a2c]' : 'bg-[#dcfce7]'
-              }`}
-            >
-              <span
-                className={`block text-xl sm:text-2xl font-black ${
-                  darkMode ? 'text-[#86efac]' : 'text-[#166534]'
-                }`}
-              >
-                {winRate.toLocaleString('fa-IR')}٪
-              </span>
-              <span
-                className={`text-[10px] font-bold ${
-                  darkMode ? 'text-[#d1fae5]' : 'text-[#14532d]'
-                }`}
-              >
-                درصد برد
-              </span>
-            </div>
-
-            {(() => {
-              const currentTier = getStreakTier(stats.currentStreak);
-              const tierLabel = getStreakTierLabelFa(currentTier);
-              const cardClass =
-                currentTier === 'plasma'
-                  ? 'animate-streak-plasma text-white'
-                  : currentTier === 'diamond'
-                  ? 'bg-gradient-to-br from-[#67e8f9] via-[#22d3ee] to-[#0284c7] text-[#082f49]'
-                  : currentTier === 'gold'
-                  ? 'bg-gradient-to-br from-[#fde047] via-[#f59e0b] to-[#d97706] text-[#1c1003]'
-                  : currentTier === 'silver'
-                  ? 'bg-gradient-to-br from-[#f8fafc] via-[#cbd5e1] to-[#94a3b8] text-[#0f172a]'
-                  : currentTier === 'green'
-                  ? darkMode
-                    ? 'bg-[#164a2d] text-[#dcfce7]'
-                    : 'bg-[#bbf7d0] text-[#14532d]'
-                  : darkMode
-                  ? 'bg-[#16422b]'
-                  : 'bg-[#ede9fe]';
-              const numClass =
-                currentTier === 'plasma'
-                  ? 'text-white'
-                  : currentTier === 'diamond' || currentTier === 'gold' || currentTier === 'silver'
-                  ? 'text-current'
-                  : currentTier === 'green'
-                  ? darkMode
-                    ? 'text-[#4ade80]'
-                    : 'text-[#15803d]'
-                  : darkMode
-                  ? 'text-[#86efac]'
-                  : 'text-[#6b21a8]';
-
-              return (
-                <div className={`p-2.5 rounded-xl ${cardClass}`}>
-                  <span className={`block text-xl sm:text-2xl font-black ${numClass}`}>
-                    {stats.currentStreak.toLocaleString('fa-IR')}
-                  </span>
-                  <span className="text-[10px] font-extrabold block leading-tight">
-                    {tierLabel ? `استریک ${tierLabel}` : 'استریک روزانه'}
+                  <Clock
+                    className={`w-4 h-4 ${
+                      darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
+                    }`}
+                  />
+                  <span>کلمه جدید تا:</span>
+                  <span className="font-mono font-extrabold tracking-widest tabular-nums">
+                    {timeLeft}
                   </span>
                 </div>
-              );
-            })()}
 
-            <div
-              className={`p-2.5 rounded-xl ${
-                darkMode ? 'bg-[#262b45]' : 'bg-[#eefaf2]'
-              }`}
-            >
-              <span
-                className={`block text-xl sm:text-2xl font-black ${
-                  darkMode ? 'text-[#c4b5fd]' : 'text-[#15803d]'
-                }`}
-              >
-                {stats.maxStreak.toLocaleString('fa-IR')}
-              </span>
-              <span
-                className={`text-[10px] font-bold ${
-                  darkMode ? 'text-[#ddd6fe]' : 'text-[#14532d]'
-                }`}
-              >
-                بیشترین
-              </span>
-            </div>
-          </div>
-
-          {/* Calendar View of Completed Daily Puzzles & Highlighted Long Streaks */}
-          <StreakCalendar
-            stats={stats}
-            gameStates={gameStates}
-            darkMode={darkMode}
-          />
-
-          {/* Note on Streak preservation */}
-          <div
-            className={`flex items-start gap-2 p-3 rounded-xl text-[11px] font-semibold leading-relaxed mb-4 ${
-              darkMode
-                ? 'bg-[#17362b] text-[#d1fae5]'
-                : 'bg-[#dcfce7] text-[#14532d]'
-            }`}
-          >
-            <Sparkles
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                darkMode ? 'text-[#86efac]' : 'text-[#15803d]'
-              }`}
-            />
-            <span>
-              <strong>جدول پاداش بذرها:</strong> هرچه در حدس‌های کمتری کلمه را پیدا کنید، بذر بیشتری می‌گیرید (حدس اول: {calculateGuessPoints(1, true).toLocaleString('fa-IR')} بذر تا حدس ششم: {calculateGuessPoints(6, true).toLocaleString('fa-IR')} بذر).
-            </span>
-          </div>
-
-          {/* Guess Distribution Bars */}
-          <div className="mb-5">
-            <h4 className="text-xs font-extrabold mb-2.5">
-              توزیع تعداد حدس‌ها و پاداش هر مرحله:
-            </h4>
-            <div className="space-y-1.5 text-xs">
-              {[1, 2, 3, 4, 5, 6].map((attemptNum) => {
-                const count = stats.guessDistribution[attemptNum] || 0;
-                const percentage = Math.round((count / maxGuessesCount) * 100);
-                const isCurrentAttempt =
-                  gameStatus === 'won' && guesses.length === attemptNum;
-                const isEvenBar = attemptNum % 2 === 0;
-                const ptsForAttempt = calculateGuessPoints(attemptNum, true);
-
-                return (
-                  <div key={attemptNum} className="flex items-center gap-2">
-                    <span className="w-4 text-center font-extrabold text-xs">
-                      {attemptNum.toLocaleString('fa-IR')}
-                    </span>
-                    <div
-                      className={`flex-1 rounded-lg overflow-hidden h-5 flex items-center ${
-                        darkMode ? 'bg-[#171126]' : 'bg-[#dff5e7]'
-                      }`}
-                    >
-                      <div
-                        style={{ width: `${Math.max(8, percentage)}%` }}
-                        className={`h-full flex items-center justify-end px-2 text-[11px] font-extrabold text-white transition-all duration-300 ${
-                          isCurrentAttempt
-                            ? darkMode
-                              ? 'bg-[#16a34a]'
-                              : 'bg-[#7e22ce]'
-                            : count > 0
-                            ? isEvenBar
-                              ? darkMode
-                                ? 'bg-[#7e22ce]'
-                                : 'bg-[#15803d]'
-                              : darkMode
-                              ? 'bg-[#15803d]'
-                              : 'bg-[#7e22ce]'
-                            : darkMode
-                            ? 'bg-[#2e224b] text-[#c4b5fd]'
-                            : 'bg-[#bbf7d0] text-[#14532d]'
-                        }`}
-                      >
-                        {count.toLocaleString('fa-IR')}
-                      </div>
-                    </div>
-                    <span
-                      className={`w-[68px] whitespace-nowrap text-left font-mono text-[10px] font-extrabold shrink-0 ${
-                        darkMode ? 'text-[#bef264]' : 'text-[#6b21a8]'
-                      }`}
-                    >
-                      +{ptsForAttempt.toLocaleString('fa-IR')} بذر
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Referral Link Card (+100 Seeds per Successful Invite) */}
-          <div className="mb-4">
-            <ReferralCard
-              username={isLoggedIn ? username : undefined}
-              referralsCount={stats.referralsCount || 0}
-              referralPointsEarned={stats.referralPointsEarned || 0}
-              darkMode={darkMode}
-              onOpenLogin={
-                onOpenLogin
-                  ? () => {
-                      onClose();
-                      onOpenLogin();
-                    }
-                  : undefined
-              }
-              onNotify={onNotify}
-              compact
-            />
-          </div>
-
-          {/* Social Channels Strip (Telegram & X) */}
-          <div
-            className={`mb-4 p-3.5 rounded-2xl ${
-              darkMode
-                ? 'bg-[#171126] text-[#f5f3ff]'
-                : 'bg-[#eefaf2] text-[#14532d]'
-            }`}
-          >
-            <div className="text-[11px] font-extrabold text-center mb-2">
-              کلمباز را در تلگرام و ایکس دنبال کنید:
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <a
-                href={KALAMBAZ_SOCIALS.telegram.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-extrabold transition-colors"
-              >
-                <TelegramIcon className="w-3.5 h-3.5 shrink-0" />
-                <span dir="ltr" className="font-mono text-[11px] truncate">
-                  {KALAMBAZ_SOCIALS.telegram.handle}
-                </span>
-              </a>
-              <a
-                href={KALAMBAZ_SOCIALS.x.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#0f172a] hover:bg-[#1e293b] text-white text-xs font-extrabold transition-colors"
-              >
-                <XSocialIcon className="w-3.5 h-3.5 shrink-0" />
-                <span dir="ltr" className="font-mono text-[11px] truncate">
-                  {KALAMBAZ_SOCIALS.x.handle}
-                </span>
-              </a>
-            </div>
-          </div>
-
-          {/* Footer: Countdown & Share */}
-          <div
-            className={`pt-3.5 border-t flex flex-col sm:flex-row items-center justify-between gap-3 ${
-              darkMode ? 'border-white/8' : 'border-emerald-950/8'
-            }`}
-          >
-            <div
-              className={`flex items-center gap-2 text-xs font-bold ${
-                darkMode ? 'text-[#d8c7f0]' : 'text-[#14532d]'
-              }`}
-            >
-              <Clock
-                className={`w-4 h-4 ${
-                  darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
-                }`}
-              />
-              <span>کلمه جدید تا:</span>
-              <span className="font-mono font-extrabold tracking-widest">
-                {timeLeft}
-              </span>
-            </div>
-
-            {gameStatus !== 'playing' && (
-              <div className="flex flex-wrap items-center justify-center gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={handleOpenInstagramShare}
-                  disabled={igBusy}
-                  className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-sm bg-gradient-to-r from-[#833ab4] via-[#fd1d1d] to-[#fcb045] hover:brightness-110 disabled:opacity-60"
-                >
-                  <Instagram className="w-4 h-4 shrink-0" />
-                  <span>استوری اینستاگرام</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShare}
-                  className={`flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm ${
-                    darkMode
-                      ? 'bg-[#16a34a] hover:bg-[#15803d]'
-                      : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
-                  }`}
-                >
-                  <Share2 className="w-4 h-4 shrink-0" />
-                  <span>{copied ? 'کپی شد! 🎉' : 'اشتراک‌گذاری نتیجه'}</span>
-                </button>
+                {gameStatus !== 'playing' && onChangeMode && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeMode('result')}
+                    className={`px-3.5 py-2 rounded-xl text-white font-extrabold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-colors shadow-sm whitespace-nowrap ${
+                      darkMode
+                        ? 'bg-[#16a34a] hover:bg-[#15803d]'
+                        : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                    }`}
+                  >
+                    <Trophy className="w-3.5 h-3.5 shrink-0" />
+                    <span>نتیجه معمای امروز</span>
+                  </button>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

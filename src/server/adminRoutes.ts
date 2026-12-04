@@ -16,6 +16,11 @@ import {
   sendWebPushWakeup,
 } from './webPush.ts';
 import { getDailyPlaylistIndex } from '../game/dailyWordPlaylist.ts';
+import {
+  DEFAULT_UPDATE_ANNOUNCEMENT,
+  type UpdateAnnouncementRecord,
+  validateUpdateAnnouncementInput,
+} from '../utils/updateAnnouncement.ts';
 
 interface DailyWordEntry {
   id?: string;
@@ -711,6 +716,22 @@ export function getAnnouncement(db: Database.Database): SiteAnnouncementRecord {
   return { ...DEFAULT_ANNOUNCEMENT };
 }
 
+export function getUpdateAnnouncement(db: Database.Database): UpdateAnnouncementRecord {
+  const raw = getSetting(db, 'update_announcement');
+  if (!raw) return { ...DEFAULT_UPDATE_ANNOUNCEMENT };
+  try {
+    const parsed = JSON.parse(raw);
+    const check = validateUpdateAnnouncementInput(parsed);
+    if (check.valid && check.value) {
+      return {
+        ...check.value,
+        updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : undefined,
+      };
+    }
+  } catch {}
+  return { ...DEFAULT_UPDATE_ANNOUNCEMENT };
+}
+
 export function validateWordOverrideInput(
   rawDateKey: unknown,
   rawWordLength: unknown,
@@ -1169,6 +1190,7 @@ export function registerAdminRoutes(
         dateKey,
         wordOverrides,
         announcement: getAnnouncement(db),
+        updateAnnouncement: getUpdateAnnouncement(db),
       });
     } catch (err) {
       console.error('Game config error:', err);
@@ -1433,6 +1455,7 @@ export function registerAdminRoutes(
         todayWords,
         channels: getSocialChannelReadiness(env, db),
         announcement: getAnnouncement(db),
+        updateAnnouncement: getUpdateAnnouncement(db),
       });
     } catch (err) {
       console.error('Admin overview error:', err);
@@ -2234,5 +2257,40 @@ export function registerAdminRoutes(
     }
     setSetting(db, 'site_announcement', JSON.stringify(check.value));
     res.json({ ok: true, announcement: check.value });
+  });
+
+  // =========================================================
+  // RECENT UPDATE ANNOUNCEMENT (PATCH NOTES WITH LIVE PHOTOS)
+  // =========================================================
+  app.get('/api/admin/update-announcement', requireAdminAuth, (_req, res) => {
+    res.json({ updateAnnouncement: getUpdateAnnouncement(db) });
+  });
+
+  app.put('/api/admin/update-announcement', requireAdminAuth, (req, res) => {
+    const check = validateUpdateAnnouncementInput(req.body);
+    if (!check.valid || !check.value) {
+      res.status(400).json({ error: check.error || 'Invalid update announcement.' });
+      return;
+    }
+    setSetting(db, 'update_announcement', JSON.stringify(check.value));
+    res.json({ ok: true, updateAnnouncement: check.value });
+  });
+
+  app.post('/api/admin/update-announcement/trigger', requireAdminAuth, (req, res) => {
+    const existing = getUpdateAnnouncement(db);
+    const hasCustomBody = req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0;
+    const candidate = hasCustomBody ? { ...existing, ...req.body } : existing;
+    const triggerId = `upd-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+    const check = validateUpdateAnnouncementInput({
+      ...candidate,
+      enabled: true,
+      triggerId,
+    });
+    if (!check.valid || !check.value) {
+      res.status(400).json({ error: check.error || 'Invalid update announcement.' });
+      return;
+    }
+    setSetting(db, 'update_announcement', JSON.stringify(check.value));
+    res.json({ ok: true, updateAnnouncement: check.value });
   });
 }

@@ -8,9 +8,12 @@ import {
   Sparkles,
   Gem,
   Zap,
+  Play,
+  RotateCcw,
 } from 'lucide-react';
 import { DailyGameState, PlayerStats } from '../types';
 import { getTodayDateString } from '../game/wordleLogic';
+import { GAME_LAUNCH_DATE_KEY } from '../game/dailyWordPlaylist';
 import {
   PERSIAN_WEEKDAYS_SHORT,
   STREAK_TIER_LIST,
@@ -29,6 +32,8 @@ interface StreakCalendarProps {
   stats: PlayerStats;
   gameStates?: { [len: number]: DailyGameState };
   darkMode?: boolean;
+  activeDateKey?: string;
+  onPlayDate?: (dateKey: string) => void;
 }
 
 const LENGTH_DOT_COLOR: Record<4 | 5 | 6, string> = {
@@ -66,18 +71,29 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
   stats,
   gameStates,
   darkMode = true,
+  activeDateKey,
+  onPlayDate,
 }) => {
   const todayDateKey = useMemo(() => getTodayDateString(), []);
+  const effectiveActiveDate = activeDateKey || todayDateKey;
   const todayJalali = useMemo(
     () => gregorianToJalaliParts(todayDateKey),
     [todayDateKey]
   );
+  const launchJalali = useMemo(
+    () => gregorianToJalaliParts(GAME_LAUNCH_DATE_KEY),
+    []
+  );
+  const initialJalali = useMemo(
+    () => gregorianToJalaliParts(effectiveActiveDate),
+    [effectiveActiveDate]
+  );
 
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>({
-    year: todayJalali.year,
-    month: todayJalali.month,
+    year: initialJalali.year,
+    month: initialJalali.month,
   });
-  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(todayDateKey);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(effectiveActiveDate);
 
   const completedDates = useMemo(
     () => getEffectiveCompletedDates(stats, gameStates),
@@ -97,13 +113,17 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         viewMonth.year,
         viewMonth.month,
         todayDateKey,
-        completedDates
+        completedDates,
+        GAME_LAUNCH_DATE_KEY
       ),
     [viewMonth.year, viewMonth.month, todayDateKey, completedDates]
   );
 
   const isViewingCurrentMonth =
     viewMonth.year === todayJalali.year && viewMonth.month === todayJalali.month;
+  const isViewingLaunchMonth =
+    viewMonth.year < launchJalali.year ||
+    (viewMonth.year === launchJalali.year && viewMonth.month <= launchJalali.month);
 
   const selectedDayCell: CalendarDayCell | null = useMemo(() => {
     if (!selectedDayKey) return null;
@@ -111,6 +131,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
   }, [monthData.days, selectedDayKey]);
 
   const handlePrevMonth = () => {
+    if (isViewingLaunchMonth) return;
     setViewMonth((prev) => shiftJalaliMonth(prev.year, prev.month, -1));
     setSelectedDayKey(null);
   };
@@ -179,15 +200,15 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         : `bg-[#e9d5ff] text-[#581c87] font-extrabold ${selectedRing}`;
     }
 
-    if (cell.isFuture) {
+    if (cell.isFuture || cell.isBeforeLaunch) {
       return darkMode
-        ? 'bg-[#1b142c]/45 text-[#5b4d78] cursor-default'
-        : 'bg-[#e8f5ed]/65 text-[#94a3b8] cursor-default';
+        ? 'bg-[#1b142c]/40 text-[#5b4d78]/70 cursor-not-allowed'
+        : 'bg-[#e8f5ed]/60 text-[#94a3b8]/75 cursor-not-allowed';
     }
 
     return darkMode
-      ? `bg-[#251b3d] text-[#c4b5fd] hover:bg-[#322552] ${selectedRing}`
-      : `bg-white text-[#166534] hover:bg-[#dcfce7] ${selectedRing}`;
+      ? `bg-[#251b3d] text-[#c4b5fd] hover:bg-[#322552] cursor-pointer ${selectedRing}`
+      : `bg-white text-[#166534] hover:bg-[#dcfce7] cursor-pointer ${selectedRing}`;
   };
 
   const getDetailBarClass = (cell: CalendarDayCell) => {
@@ -260,8 +281,9 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
           <button
             type="button"
             onClick={handlePrevMonth}
+            disabled={isViewingLaunchMonth}
             aria-label="ماه قبل"
-            className={`p-1.5 rounded-lg transition-colors active:scale-95 ${
+            className={`p-1.5 rounded-lg transition-colors active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed ${
               darkMode
                 ? 'bg-[#2a1f45] text-[#d8b4fe] hover:bg-[#38295c]'
                 : 'bg-white text-[#166534] hover:bg-[#dcfce7]'
@@ -379,14 +401,19 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
 
               <button
                 type="button"
-                disabled={cell.isFuture}
+                disabled={!cell.isPlayable}
                 onClick={() => setSelectedDayKey(cell.dateKey)}
                 data-date={cell.dateKey}
                 data-won={cell.isWon ? 'true' : 'false'}
+                data-playable={cell.isPlayable ? 'true' : 'false'}
                 data-streak-tier={cell.streakTier}
                 aria-label={`${cell.jalaliDay.toLocaleString('fa-IR')} ${monthData.monthName}${
-                  cell.isWon
+                  cell.isBeforeLaunch
+                    ? ' - پیش از شروع کلمباز'
+                    : cell.isWon
                     ? ` - تکمیل شده (استریک ${getStreakTierLabelFa(cell.streakTier)} ${cell.streakLength.toLocaleString('fa-IR')} روزه)`
+                    : cell.isPlayable
+                    ? ' - قابل بازی'
                     : ''
                 }`}
                 className={`relative z-10 w-full h-9 rounded-lg flex flex-col items-center justify-center transition-all text-[11px] tabular-nums select-none ${getCellStyle(
@@ -435,40 +462,89 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         })}
       </div>
 
-      {/* Selected Day Detail Bar */}
+      {/* Selected Day Detail Bar + Play Past Puzzle Action */}
       {selectedDayCell && (
         <div
-          className={`mt-2.5 px-3 py-2 rounded-xl text-[11px] font-bold flex items-center justify-between gap-2 ${getDetailBarClass(
+          className={`mt-2.5 px-3 py-2.5 rounded-xl text-[11px] font-bold flex flex-wrap items-center justify-between gap-2 ${getDetailBarClass(
             selectedDayCell
           )}`}
         >
-          <span className="truncate">
-            {selectedDayCell.jalaliDay.toLocaleString('fa-IR')} {monthData.monthName}:{' '}
-            {selectedDayCell.isWon ? (
-              selectedDayCell.wonLengths.length > 0 ? (
-                <>
-                  حل‌شده ({selectedDayCell.wonLengths.map((l) => `${l.toLocaleString('fa-IR')} حرفی`).join('، ')})
-                </>
+          <div className="min-w-0 flex-1">
+            <div className="truncate">
+              {selectedDayCell.jalaliDay.toLocaleString('fa-IR')} {monthData.monthName}:{' '}
+              {selectedDayCell.isWon ? (
+                selectedDayCell.wonLengths.length > 0 ? (
+                  <>
+                    حل‌شده ({selectedDayCell.wonLengths.map((l) => `${l.toLocaleString('fa-IR')} حرفی`).join('، ')})
+                  </>
+                ) : (
+                  'معمای روزانه حل شد ✓'
+                )
+              ) : selectedDayCell.isToday ? (
+                'هنوز معمای امروز حل نشده'
               ) : (
-                'معمای روزانه حل شد ✓'
-              )
-            ) : selectedDayCell.isToday ? (
-              'هنوز معمای امروز حل نشده'
-            ) : (
-              'بردی ثبت نشده است'
+                'معمای این روز هنوز حل نشده'
+              )}
+            </div>
+            {selectedDayCell.isWon && (
+              <div className="inline-flex items-center gap-1 font-extrabold text-[10px] opacity-90 mt-0.5">
+                {renderTierBadgeIcon(selectedDayCell.streakTier, 'w-3 h-3')}
+                <span>
+                  {getStreakTierLabelFa(selectedDayCell.streakTier)} •{' '}
+                  {selectedDayCell.streakLength.toLocaleString('fa-IR')} روزه
+                </span>
+              </div>
             )}
-          </span>
+          </div>
 
-          {selectedDayCell.isWon && (
-            <span className="inline-flex items-center gap-1 shrink-0 font-extrabold text-[10px]">
-              {renderTierBadgeIcon(selectedDayCell.streakTier, 'w-3 h-3')}
-              <span>
-                {getStreakTierLabelFa(selectedDayCell.streakTier)} •{' '}
-                {selectedDayCell.streakLength.toLocaleString('fa-IR')} روزه
+          {onPlayDate && selectedDayCell.isPlayable && (
+            selectedDayCell.dateKey === effectiveActiveDate ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold shrink-0 ${
+                  darkMode ? 'bg-black/25 text-white' : 'bg-black/10 text-current'
+                }`}
+              >
+                {selectedDayCell.isToday ? 'معمای فعال امروز' : 'در حال بازی این روز'}
               </span>
-            </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onPlayDate(selectedDayCell.dateKey)}
+                data-testid="play-calendar-date-btn"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-extrabold text-white shrink-0 active:scale-95 transition-colors shadow-xs whitespace-nowrap ${
+                  selectedDayCell.isToday
+                    ? 'bg-[#7e22ce] hover:bg-[#6b21a8]'
+                    : 'bg-[#16a34a] hover:bg-[#15803d]'
+                }`}
+              >
+                {selectedDayCell.isToday ? (
+                  <>
+                    <RotateCcw className="w-3 h-3 shrink-0" />
+                    <span>بازگشت به امروز</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3 h-3 shrink-0 fill-current" />
+                    <span>
+                      {selectedDayCell.isWon ? 'بازی / مشاهده' : 'بازی معمای این روز'}
+                    </span>
+                  </>
+                )}
+              </button>
+            )
           )}
         </div>
+      )}
+
+      {/* Archive hint note */}
+      {onPlayDate && (
+        <p
+          className={`mt-2 text-[10px] font-semibold text-center ${
+            darkMode ? 'text-[#a78bfa]' : 'text-[#15803d]'
+          }`}
+        >
+          برای بازی معماهای گذشته، روی هر روز از ۱۱ دی ۱۴۰۴ تا امروز بزنید.
+        </p>
       )}
 
       {/* 5-Tier Streak Legend: Green, Silver, Gold, Diamond, Plasma */}

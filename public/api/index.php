@@ -14,6 +14,7 @@
 
 require_once __DIR__ . '/web-push-lib.php';
 require_once __DIR__ . '/admin-lib.php';
+require_once __DIR__ . '/friends-lib.php';
 
 $route = isset($_GET['route']) ? trim((string)$_GET['route'], '/') : '';
 if ($route === '') {
@@ -250,6 +251,7 @@ try {
     [$pdo, $engine] = getDatabaseConnection();
     ensurePushTables($pdo, $engine);
     ensureAdminTablesPhp($pdo, $engine);
+    ensureFriendTablesPhp($pdo, $engine);
 } catch (Throwable $e) {
     sendJson(500, [
         'error' => 'خطا در اتصال به دیتابیس هاست. لطفاً تنظیمات فایل api/db-config.php را بررسی کنید.',
@@ -264,6 +266,9 @@ if (!is_array($body)) {
 }
 
 if (handleAdminAndConfigRoutes($pdo, $engine, $route, $method, $body)) {
+    exit;
+}
+if (handleFriendRoutesPhp($pdo, $engine, $route, $method, $body)) {
     exit;
 }
 

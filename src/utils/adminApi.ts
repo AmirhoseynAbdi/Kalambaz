@@ -1,4 +1,10 @@
 import { PlayerStats, DailyGameState } from '../types';
+import type {
+  UpdateAnnouncementRecord,
+  UpdateNoteSection,
+} from './updateAnnouncement';
+
+export type { UpdateAnnouncementRecord, UpdateNoteSection };
 
 export interface SiteAnnouncement {
   enabled: boolean;
@@ -12,6 +18,7 @@ export interface PublicGameConfig {
   dateKey: string;
   wordOverrides: { [len: number]: string };
   announcement: SiteAnnouncement;
+  updateAnnouncement?: UpdateAnnouncementRecord;
 }
 
 export interface AdminAuthStatus {
@@ -63,6 +70,7 @@ export interface AdminOverviewData {
   }>;
   channels: SocialChannelReadiness;
   announcement: SiteAnnouncement;
+  updateAnnouncement?: UpdateAnnouncementRecord;
 }
 
 export interface AdminUserRecord {
@@ -415,4 +423,30 @@ export const adminApi = {
       token,
       body: announcement,
     }),
+
+  getUpdateAnnouncement: (token: string) =>
+    requestAdmin<{ updateAnnouncement: UpdateAnnouncementRecord }>(
+      '/api/admin/update-announcement',
+      { token }
+    ),
+
+  updateUpdateAnnouncement: (token: string, updateAnnouncement: UpdateAnnouncementRecord) =>
+    requestAdmin<{ ok: boolean; updateAnnouncement: UpdateAnnouncementRecord }>(
+      '/api/admin/update-announcement',
+      {
+        method: 'PUT',
+        token,
+        body: updateAnnouncement,
+      }
+    ),
+
+  triggerUpdateAnnouncement: (token: string, updateAnnouncement?: UpdateAnnouncementRecord) =>
+    requestAdmin<{ ok: boolean; updateAnnouncement: UpdateAnnouncementRecord }>(
+      '/api/admin/update-announcement/trigger',
+      {
+        method: 'POST',
+        token,
+        body: updateAnnouncement || {},
+      }
+    ),
 };

@@ -1,5 +1,6 @@
 import { DailyGameState, PlayerStats } from '../types';
 import { getDaysDifference } from '../game/wordleLogic';
+import { GAME_LAUNCH_DATE_KEY } from '../game/dailyWordPlaylist';
 
 export const PERSIAN_MONTH_NAMES = [
   'فروردین',
@@ -66,6 +67,8 @@ export interface CalendarDayCell {
   weekdayIndex: number; // 0 = Saturday .. 6 = Friday
   isToday: boolean;
   isFuture: boolean;
+  isBeforeLaunch: boolean;
+  isPlayable: boolean;
   isWon: boolean;
   wonLengths: (4 | 5 | 6)[];
   streakLength: number;
@@ -327,7 +330,8 @@ export function buildPersianCalendarMonth(
   jYear: number,
   jMonth: number,
   todayDateKey: string,
-  completedDates: Record<string, (4 | 5 | 6)[]>
+  completedDates: Record<string, (4 | 5 | 6)[]>,
+  launchDateKey: string = GAME_LAUNCH_DATE_KEY
 ): PersianCalendarMonthData {
   const { dateMeta } = computeWinningStreakRuns(completedDates);
   const startGreg = findGregorianStartOfJalaliMonth(jYear, jMonth);
@@ -369,6 +373,9 @@ export function buildPersianCalendarMonth(
       weekdayIndex < 6 &&
       Boolean(dateMeta[nextDayKey] && dateMeta[nextDayKey].runId === meta?.runId);
 
+    const isFuture = cursor > todayDateKey;
+    const isBeforeLaunch = cursor < launchDateKey;
+
     days.push({
       dateKey: cursor,
       jalaliYear: parts.year,
@@ -376,7 +383,9 @@ export function buildPersianCalendarMonth(
       jalaliDay: parts.day,
       weekdayIndex,
       isToday: cursor === todayDateKey,
-      isFuture: cursor > todayDateKey,
+      isFuture,
+      isBeforeLaunch,
+      isPlayable: !isFuture && !isBeforeLaunch,
       isWon,
       wonLengths,
       streakLength: meta?.streakLength || 0,

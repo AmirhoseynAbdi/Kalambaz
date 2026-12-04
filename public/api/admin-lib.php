@@ -535,6 +535,166 @@ function getAnnouncementPhp(PDO $pdo): array {
     return ['enabled' => false, 'message' => '', 'linkUrl' => '', 'tone' => 'emerald'];
 }
 
+function getDefaultUpdateAnnouncementPhp(): array {
+    return [
+        'enabled' => false,
+        'triggerId' => 'v2.5-initial',
+        'version' => 'نسخه ۲.۵',
+        'releaseDate' => '۱۴ آذر ۱۴۰۵',
+        'title' => 'آپدیت تازه کلمباز منتشر شد!',
+        'subtitle' => 'استریک مشترک با دوستان، بازی معماهای روزهای قبل از روی تقویم، صفحه نتیجه خلوت‌تر و رفع باگ‌های موبایل.',
+        'sections' => [
+            [
+                'id' => 'friend-streaks',
+                'title' => 'استریک دوستان، جستجو و تلنگر',
+                'description' => 'منوی پروفایل حالا دو تب جداگانه برای «دوستان» و «استریک دوستان» دارد. دوستانتان را با نام کاربری پیدا کنید، هم‌زمان چند استریک مشترک بسازید و با دکمه «تلنگر» یا «تلنگر به همه» به آن‌ها یادآوری بفرستید.',
+                'highlights' => [
+                    'جستجوی سریع دوستان با نام کاربری و مدیریت درخواست‌های دوستی',
+                    'نمایش وضعیت هر دوست (تکمیل شده یا در انتظار حل) و دکمه «تلنگر به همه»',
+                    'نمایش استریک دوستان بلافاصله بعد از اتمام هر معما',
+                ],
+                'imageUrl' => '/updates/friend-streaks.png',
+                'imageCaption' => 'نمای واقعی بخش استریک دوستان و دکمه تلنگر به همه در پروفایل',
+            ],
+            [
+                'id' => 'clean-result',
+                'title' => 'صفحه نتیجه خلوت‌تر و آمار در صفحه استریک',
+                'description' => 'صفحه پایان بازی حالا فقط اطلاعات مهم را نشان می‌دهد: کلمه معما، معنی آن در فرهنگ لغت، اشتراک‌گذاری اینستاگرام و استریک دوستان. آمار کامل و نمودار حدس‌ها به صفحه استریک منتقل شده است.',
+                'highlights' => [
+                    'نمایش سریع و بدون شلوغی نتیجه پس از برد یا پایان حدس‌ها',
+                    'دسترسی به آمار کامل، تقویم و نمودار توزیع حدس‌ها از آیکون شعله در بالا',
+                ],
+                'imageUrl' => '/updates/result-view.png',
+                'imageCaption' => 'نمای واقعی صفحه نتیجه جدید پس از حل معمای روزانه',
+            ],
+            [
+                'id' => 'archive-calendar',
+                'title' => 'بازی معماهای روزهای قبل از روی تقویم',
+                'description' => 'اگر روزی را از دست داده‌اید، از صفحه استریک وارد تقویم شمسی شوید و روی هر روز از زمان شروع کلمباز (۱۱ دی ۱۴۰۴) تا امروز بزنید تا معماهای ۴، ۵ و ۶ حرفی آن روز را بازی کنید.',
+                'highlights' => [
+                    'امکان بازی تمام معماهای گذشته از ۱۱ دی ۱۴۰۴ تا امروز بدون آسیب به استریک فعلی',
+                    'ثبت تیک سبز روی تقویم و دریافت بذر برای معماهای آرشیو',
+                ],
+                'imageUrl' => '/updates/archive-calendar.png',
+                'imageCaption' => 'نمای واقعی تقویم شمسی با قابلیت انتخاب و بازی معماهای گذشته',
+            ],
+            [
+                'id' => 'mobile-fixes',
+                'title' => 'رفع باگ‌های موبایل و آیفون',
+                'description' => 'نگه‌داشتن کلیدها برای حروف ترکیبی (مثل آ، ژ، ئ، ة، ؤ، ك) روی گوشی‌های موبایل پایدار شد و ساخت و ذخیره تصویر استوری اینستاگرام روی آیفون و سافاری کاملاً اصلاح شد.',
+                'highlights' => [
+                    'عملکرد روان نگه‌داشتن کلیدهای صفحه‌کلید فارسی روی موبایل',
+                    'ساخت و اشتراک‌گذاری پایدار کارت اینستاگرام در iOS Safari',
+                ],
+            ],
+        ],
+    ];
+}
+
+function isSafeUpdateImageUrlPhp(string $raw): bool {
+    $url = trim($raw);
+    if ($url === '') return true;
+    if (strlen($url) > 500) return false;
+    if (strpos($url, '/updates/') === 0 || strpos($url, '/api/social/media/') === 0) {
+        return strpos($url, '..') === false && preg_match('#^/[a-zA-Z0-9/_\-.]+$#', $url) === 1;
+    }
+    $parsed = parse_url($url);
+    return is_array($parsed) && strtolower((string)($parsed['scheme'] ?? '')) === 'https' && !empty($parsed['host']);
+}
+
+function validateUpdateAnnouncementPhp(array $input): array {
+    $defaults = getDefaultUpdateAnnouncementPhp();
+    $enabled = !empty($input['enabled']);
+    $version = is_string($input['version'] ?? null) ? trim($input['version']) : '';
+    $releaseDate = is_string($input['releaseDate'] ?? null) ? trim($input['releaseDate']) : '';
+    $title = is_string($input['title'] ?? null) ? trim($input['title']) : '';
+    $subtitle = is_string($input['subtitle'] ?? null) ? trim($input['subtitle']) : '';
+    $triggerId = is_string($input['triggerId'] ?? null) ? trim($input['triggerId']) : '';
+    if ($triggerId === '') $triggerId = $defaults['triggerId'];
+
+    if (mb_strlen($version, 'UTF-8') > 40) return ['valid' => false, 'error' => 'Version label must be 40 characters or less.'];
+    if (mb_strlen($releaseDate, 'UTF-8') > 40) return ['valid' => false, 'error' => 'Release date must be 40 characters or less.'];
+    if (mb_strlen($title, 'UTF-8') > 140) return ['valid' => false, 'error' => 'Title must be 140 characters or less.'];
+    if (mb_strlen($subtitle, 'UTF-8') > 360) return ['valid' => false, 'error' => 'Subtitle must be 360 characters or less.'];
+    if (strlen($triggerId) > 80) return ['valid' => false, 'error' => 'Trigger ID is too long.'];
+
+    $rawSections = isset($input['sections']) && is_array($input['sections']) ? $input['sections'] : [];
+    if (count($rawSections) > 10) return ['valid' => false, 'error' => 'Maximum 10 patch-note sections are allowed.'];
+
+    $sections = [];
+    foreach ($rawSections as $idx => $item) {
+        if (!is_array($item)) continue;
+        $secTitle = is_string($item['title'] ?? null) ? trim($item['title']) : '';
+        $secDesc = is_string($item['description'] ?? null) ? trim($item['description']) : '';
+        if ($secTitle === '' && $secDesc === '') continue;
+        if (mb_strlen($secTitle, 'UTF-8') > 140) return ['valid' => false, 'error' => 'Section title is too long.'];
+        if (mb_strlen($secDesc, 'UTF-8') > 800) return ['valid' => false, 'error' => 'Section description is too long.'];
+
+        $highlights = [];
+        if (isset($item['highlights']) && is_array($item['highlights'])) {
+            foreach ($item['highlights'] as $h) {
+                if (!is_string($h)) continue;
+                $hTrim = trim($h);
+                if ($hTrim !== '') {
+                    $highlights[] = mb_substr($hTrim, 0, 220, 'UTF-8');
+                    if (count($highlights) >= 6) break;
+                }
+            }
+        }
+
+        $imageUrl = is_string($item['imageUrl'] ?? null) ? trim($item['imageUrl']) : '';
+        if ($imageUrl !== '' && !isSafeUpdateImageUrlPhp($imageUrl)) {
+            return ['valid' => false, 'error' => 'Image URL must be a valid https:// URL or local /updates/ image path.'];
+        }
+        $imageCaption = is_string($item['imageCaption'] ?? null) ? mb_substr(trim($item['imageCaption']), 0, 180, 'UTF-8') : '';
+        $rawId = is_string($item['id'] ?? null) ? preg_replace('/[^a-zA-Z0-9_-]/', '', $item['id']) : '';
+
+        $sec = [
+            'id' => $rawId !== '' ? $rawId : ('sec-' . ($idx + 1)),
+            'title' => $secTitle !== '' ? $secTitle : ('تغییر ' . ($idx + 1)),
+            'description' => $secDesc,
+            'highlights' => $highlights,
+        ];
+        if ($imageUrl !== '') $sec['imageUrl'] = $imageUrl;
+        if ($imageCaption !== '') $sec['imageCaption'] = $imageCaption;
+        $sections[] = $sec;
+    }
+
+    if ($enabled && ($title === '' || count($sections) === 0)) {
+        return ['valid' => false, 'error' => 'Please provide a title and at least one patch-note section before enabling.'];
+    }
+
+    return [
+        'valid' => true,
+        'value' => [
+            'enabled' => $enabled,
+            'triggerId' => $triggerId,
+            'version' => $version !== '' ? $version : $defaults['version'],
+            'releaseDate' => $releaseDate !== '' ? $releaseDate : $defaults['releaseDate'],
+            'title' => $title !== '' ? $title : $defaults['title'],
+            'subtitle' => $subtitle,
+            'sections' => count($sections) > 0 ? $sections : $defaults['sections'],
+            'updatedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+        ],
+    ];
+}
+
+function getUpdateAnnouncementPhp(PDO $pdo): array {
+    $raw = getAppSettingPhp($pdo, 'update_announcement');
+    if ($raw === null) return getDefaultUpdateAnnouncementPhp();
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) return getDefaultUpdateAnnouncementPhp();
+    $check = validateUpdateAnnouncementPhp($decoded);
+    if ($check['valid']) {
+        $val = $check['value'];
+        if (!empty($decoded['updatedAt']) && is_string($decoded['updatedAt'])) {
+            $val['updatedAt'] = $decoded['updatedAt'];
+        }
+        return $val;
+    }
+    return getDefaultUpdateAnnouncementPhp();
+}
+
 function validateWordOverridePhp($rawDateKey, $rawWordLength, $rawWord, $rawNote = ''): array {
     $dateKey = is_string($rawDateKey) ? trim($rawDateKey) : '';
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateKey)) {
@@ -868,6 +1028,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             'dateKey' => $dateKey,
             'wordOverrides' => count($overrides) > 0 ? $overrides : new stdClass(),
             'announcement' => getAnnouncementPhp($pdo),
+            'updateAnnouncement' => getUpdateAnnouncementPhp($pdo),
         ]);
     }
 
@@ -1074,6 +1235,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             'todayWords' => $todayWords,
             'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig),
             'announcement' => getAnnouncementPhp($pdo),
+            'updateAnnouncement' => getUpdateAnnouncementPhp($pdo),
         ]);
     }
 
@@ -1646,6 +1808,33 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
         }
         setAppSettingPhp($pdo, $engine, 'site_announcement', json_encode($check['value'], JSON_UNESCAPED_UNICODE));
         sendJson(200, ['ok' => true, 'announcement' => $check['value']]);
+    }
+
+    // RECENT UPDATE ANNOUNCEMENT (PATCH NOTES)
+    if ($route === 'admin/update-announcement' && $method === 'GET') {
+        sendJson(200, ['updateAnnouncement' => getUpdateAnnouncementPhp($pdo)]);
+    }
+
+    if ($route === 'admin/update-announcement' && $method === 'PUT') {
+        $check = validateUpdateAnnouncementPhp($body);
+        if (!$check['valid']) {
+            sendJson(400, ['error' => $check['error']]);
+        }
+        setAppSettingPhp($pdo, $engine, 'update_announcement', json_encode($check['value'], JSON_UNESCAPED_UNICODE));
+        sendJson(200, ['ok' => true, 'updateAnnouncement' => $check['value']]);
+    }
+
+    if ($route === 'admin/update-announcement/trigger' && $method === 'POST') {
+        $existing = getUpdateAnnouncementPhp($pdo);
+        $candidate = count($body) > 0 ? array_merge($existing, $body) : $existing;
+        $candidate['enabled'] = true;
+        $candidate['triggerId'] = 'upd-' . base_convert((string)(time() * 1000), 10, 36) . '-' . bin2hex(random_bytes(3));
+        $check = validateUpdateAnnouncementPhp($candidate);
+        if (!$check['valid']) {
+            sendJson(400, ['error' => $check['error']]);
+        }
+        setAppSettingPhp($pdo, $engine, 'update_announcement', json_encode($check['value'], JSON_UNESCAPED_UNICODE));
+        sendJson(200, ['ok' => true, 'updateAnnouncement' => $check['value']]);
     }
 
     sendJson(404, ['error' => 'Admin API route not found.']);
