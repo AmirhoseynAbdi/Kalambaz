@@ -61,11 +61,53 @@ const PERSIAN_MONTHS = [
   'اسفند',
 ];
 
-const LENGTH_ACCENTS: Record<4 | 5 | 6, { accent: string; soft: string }> = {
-  4: { accent: '#16a34a', soft: '#4ade80' },
-  5: { accent: '#7e22ce', soft: '#c084fc' },
-  6: { accent: '#d97706', soft: '#fbbf24' },
+const LENGTH_ACCENTS: Record<4 | 5 | 6, { accent: string; soft: string; glowRgba: string }> = {
+  4: { accent: '#16a34a', soft: '#4ade80', glowRgba: 'rgba(22, 163, 74, 0.22)' },
+  5: { accent: '#7e22ce', soft: '#c084fc', glowRgba: 'rgba(126, 34, 206, 0.22)' },
+  6: { accent: '#d97706', soft: '#fbbf24', glowRgba: 'rgba(217, 119, 6, 0.22)' },
 };
+
+/**
+ * Pure helper: detect iPhone / iPad / iPod Safari & WKWebView environments
+ * where `<a download>` on data URLs fails and iOS Share Sheet (`files` only) or
+ * long-press Save-to-Photos should be prioritized.
+ */
+export function isIosSafariLike(
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0
+): boolean {
+  if (/iP(hone|ad|od)/i.test(userAgent)) return true;
+  // iPadOS 13+ reports Macintosh userAgent with multi-touch support
+  if (/Macintosh/i.test(userAgent) && maxTouchPoints > 1) return true;
+  return false;
+}
+
+/**
+ * Pure helper: convert a `data:image/png;base64,...` URL into a real binary Blob.
+ * Used as a reliable fallback on iOS/Safari versions where `canvas.toBlob` returns null.
+ */
+export function dataUrlToPngBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/png' });
+}
+
+/**
+ * Pure helper: build an iOS Safari-compatible Web Share API payload containing ONLY `files`.
+ * On iOS Safari (iOS 15-18), passing `title` or `text` alongside `files` causes `navigator.share`
+ * to reject or drop "Save Image" / Instagram from the share sheet.
+ */
+export function buildWebShareFilePayload(blob: Blob, filename: string): { files: File[] } {
+  const safeName = filename.endsWith('.png') ? filename : `${filename}.png`;
+  const file = new File([blob], safeName, { type: 'image/png' });
+  return { files: [file] };
+}
 
 function formatJalaliDateFa(dateKey?: string): string {
   const key =
@@ -237,9 +279,10 @@ export async function renderInstagramStoryBlob(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, spec.width, spec.height);
 
-  // Subtle ambient radial glows (matching length accent & emerald brand)
+  // Subtle ambient radial glows (explicit rgba for universal Safari/WebKit compatibility)
+  const accentInfo = LENGTH_ACCENTS[spec.wordLength] || LENGTH_ACCENTS[5];
   const topGlow = ctx.createRadialGradient(spec.width * 0.5, 220, 40, spec.width * 0.5, 220, 560);
-  topGlow.addColorStop(0, `${spec.accentHex}38`);
+  topGlow.addColorStop(0, accentInfo.glowRgba);
   topGlow.addColorStop(1, 'rgba(20, 14, 33, 0)');
   ctx.fillStyle = topGlow;
   ctx.fillRect(0, 0, spec.width, 900);
@@ -372,16 +415,100 @@ export async function renderInstagramStoryBlob(
   ctx.fillStyle = '#86efac';
   ctx.fillText('kalambaz.ir   •   @kalambaz_ir', spec.width / 2, brandY);
 
-  const dataUrl = canvas.toDataURL('image/png');
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => {
-      if (b) resolve(b);
-      else reject(new Error('Failed to export Instagram share PNG'));
-    }, 'image/png');
-  });
+  // Encode PNG once cleanly with iOS Safari fallback (avoids WebKit double-encode & null toBlob quirks)
+  let blob: Blob | null = null;
+  let dataUrl = '';
+
+  if (typeof canvas.toBlob === 'function') {
+    blob = await new Promise<Blob | null>((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 2500);
+      try {
+        canvas.toBlob((b) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(b && b.size > 0 ? b : null);
+          }
+        }, 'image/png');
+      } catch {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(null);
+        }
+      }
+    });
+  }
+
+  if (!blob) {
+    dataUrl = canvas.toDataURL('image/png');
+    if (!dataUrl || dataUrl === 'data:,') {
+      throw new Error('Failed to export Instagram share PNG');
+    }
+    blob = dataUrlToPngBlob(dataUrl);
+  }
+
+  // Release canvas backing memory immediately to stay well under iOS Safari's canvas memory limit
+  canvas.width = 0;
+  canvas.height = 0;
+
+  if (!dataUrl) {
+    dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        if (typeof reader.result === 'string' && reader.result.startsWith('data:image/png')) {
+          resolve(reader.result);
+        } else {
+          reject(new Error('Failed to read PNG data URL'));
+        }
+      };
+      reader.onerror = () => reject(new Error('Failed to read PNG data URL'));
+      reader.readAsDataURL(blob!);
+    });
+  }
 
   const safeDate = (input.dateKey || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, '');
   const filename = `kalambaz-${spec.wordLength}letter-${safeDate}.png`;
 
   return { blob, dataUrl, filename, spec };
+}
+
+/**
+ * Triggers a PNG download using a Blob Object URL (far more reliable on Safari/iOS than huge data: URLs),
+ * delaying revocation so Safari finishes reading the blob stream.
+ */
+export function triggerSafariSafePngDownload(blob: Blob, dataUrl: string, filename: string): void {
+  const link = document.createElement('a');
+  let objectUrl: string | null = null;
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+    } else {
+      link.href = dataUrl;
+    }
+  } catch {
+    link.href = dataUrl;
+  }
+
+  link.download = filename;
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  if (objectUrl) {
+    window.setTimeout(() => {
+      try {
+        URL.revokeObjectURL(objectUrl!);
+      } catch {}
+    }, 60_000);
+  }
 }

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildInstagramShareSpec } from './instagramShareCard';
+import {
+  buildInstagramShareSpec,
+  buildWebShareFilePayload,
+  dataUrlToPngBlob,
+  isIosSafariLike,
+} from './instagramShareCard';
 import { EvaluationResult } from '../types';
 
 const sampleEvaluations: EvaluationResult[][] = [
@@ -103,3 +108,40 @@ test('buildInstagramShareSpec handles lost games and 4/6-letter accent colors', 
   assert.equal(fourSpec.accentHex, '#16a34a');
   assert.equal(fourSpec.tiles.length, 24);
 });
+
+test('isIosSafariLike detects iPhone, iPad, and iPadOS desktop-UA devices without false positives', () => {
+  assert.equal(
+    isIosSafariLike('Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15', 5),
+    true
+  );
+  assert.equal(
+    isIosSafariLike('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5),
+    true
+  );
+  assert.equal(
+    isIosSafariLike('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 0),
+    false
+  );
+  assert.equal(
+    isIosSafariLike('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36', 5),
+    false
+  );
+});
+
+test('dataUrlToPngBlob and buildWebShareFilePayload produce valid PNG File with files-only payload for iOS Safari', () => {
+  // Minimal 1x1 PNG data URL
+  const sampleDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const blob = dataUrlToPngBlob(sampleDataUrl);
+  assert.equal(blob.type, 'image/png');
+  assert.ok(blob.size > 20);
+
+  const payload = buildWebShareFilePayload(blob, 'kalambaz-5letter-2026-12-04.png');
+  // Must contain ONLY `files` (no `title` or `text`) so iOS Safari Share Sheet never rejects or drops Save Image
+  assert.deepEqual(Object.keys(payload), ['files']);
+  assert.equal(payload.files.length, 1);
+  assert.equal(payload.files[0].name, 'kalambaz-5letter-2026-12-04.png');
+  assert.equal(payload.files[0].type, 'image/png');
+  assert.equal(payload.files[0].size, blob.size);
+});
+

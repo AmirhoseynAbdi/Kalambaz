@@ -30,6 +30,22 @@
   }
 }
 
+/* Mobile-safe touch behavior for Persian keyboard keys (prevents iOS/Android callout & selection cancelling long-press) */
+.kalambaz-key {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Explicitly allow iOS Safari long-press "Save to Photos" on generated share cards despite body select-none */
+.kalambaz-saveable-img {
+  -webkit-touch-callout: default !important;
+  -webkit-user-select: auto !important;
+  user-select: auto !important;
+  pointer-events: auto;
+}
+
 /* Custom flip animations for Wordle tiles */
 @keyframes tilePop {
   0% {

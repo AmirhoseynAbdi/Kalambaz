@@ -2,6 +2,14 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Delete, CornerDownLeft } from 'lucide-react';
 import { EvaluationResult } from '../types';
 import { normalizePersian } from '../game/wordleLogic';
+import {
+  LONG_PRESS_DELAY_MS,
+  SYNTHETIC_CLICK_SUPPRESS_MS,
+  LongPressStart,
+  hasExceededLongPressMoveTolerance,
+  resolvePopoverOnContextMenu,
+  shouldSuppressKeyClick,
+} from '../utils/keyboardLongPress';
 
 interface PersianKeyboardProps {
   onChar: (char: string) => void;
@@ -88,11 +96,15 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
   lastPressedKey = null,
 }) => {
   const [activePopoverKey, setActivePopoverKey] = useState<string | null>(null);
+  const [hoveredAlt, setHoveredAlt] = useState<string | null>(null);
   // Maps key identifier (Persian char, 'ENTER', or 'BACKSPACE') -> incrementing pulse counter
   const [pulsingKeys, setPulsingKeys] = useState<Record<string, number>>({});
   const pulseTimersRef = useRef<Record<string, number>>({});
   const longPressTimerRef = useRef<number | null>(null);
-  const longPressTriggeredRef = useRef<boolean>(false);
+  const activePressRef = useRef<LongPressStart | null>(null);
+  const longPressOpenedAtRef = useRef<number>(0);
+  const suppressClickUntilRef = useRef<number>(0);
+  const hoveredAltRef = useRef<string | null>(null);
   const keyboardRef = useRef<HTMLDivElement | null>(null);
 
   const pulseTheme = LENGTH_PULSE_THEMES[wordLength] || LENGTH_PULSE_THEMES[5];
@@ -129,18 +141,30 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
     triggerKeyPulse(lastPressedKey.key);
   }, [lastPressedKey, triggerKeyPulse]);
 
-  // Clean up any active key pulse timers on unmount
+  // Clean up any active key pulse or long-press timers on unmount
   useEffect(() => {
     return () => {
       Object.values(pulseTimersRef.current).forEach((timerId) => {
         window.clearTimeout(timerId);
       });
       pulseTimersRef.current = {};
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
     };
   }, []);
 
+  const updateHoveredAlt = useCallback((alt: string | null) => {
+    hoveredAltRef.current = alt;
+    setHoveredAlt((prev) => (prev === alt ? prev : alt));
+  }, []);
+
   useEffect(() => {
-    if (!activePopoverKey) return;
+    if (!activePopoverKey) {
+      updateHoveredAlt(null);
+      return;
+    }
     const handleOutsidePointer = (e: PointerEvent) => {
       if (keyboardRef.current && !keyboardRef.current.contains(e.target as Node)) {
         setActivePopoverKey(null);
@@ -148,7 +172,84 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
     };
     window.addEventListener('pointerdown', handleOutsidePointer);
     return () => window.removeEventListener('pointerdown', handleOutsidePointer);
-  }, [activePopoverKey]);
+  }, [activePopoverKey, updateHoveredAlt]);
+
+  // Global pointermove/pointerup listeners while holding a key so thumb slides onto the popover work smoothly
+  useEffect(() => {
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      const press = activePressRef.current;
+      if (!press || press.pointerId !== e.pointerId) return;
+
+      if (!press.openedByLongPress) {
+        if (hasExceededLongPressMoveTolerance(press.startX, press.startY, e.clientX, e.clientY)) {
+          if (longPressTimerRef.current !== null) {
+            window.clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+          }
+          activePressRef.current = null;
+        }
+        return;
+      }
+
+      // Popover is open and finger is still down: detect if thumb slid onto an alternate letter
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const altBtn = el?.closest<HTMLElement>('[data-alt-char]');
+      const altChar = altBtn?.getAttribute('data-alt-char') || null;
+      updateHoveredAlt(altChar);
+    };
+
+    const handleWindowPointerUp = (e: PointerEvent) => {
+      const press = activePressRef.current;
+      if (!press || press.pointerId !== e.pointerId) return;
+
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+
+      const wasOpened = press.openedByLongPress;
+      const baseChar = press.char;
+      activePressRef.current = null;
+
+      if (wasOpened) {
+        // Suppress the trailing synthetic click on the base key for a short window
+        suppressClickUntilRef.current = Date.now() + SYNTHETIC_CLICK_SUPPRESS_MS;
+        const selectedAlt = hoveredAltRef.current;
+        updateHoveredAlt(null);
+        if (selectedAlt) {
+          // User slid their finger onto an alternate letter and released -> type it immediately!
+          setActivePopoverKey(null);
+          triggerKeyPulse(baseChar);
+          onChar(selectedAlt);
+        }
+        // Otherwise: keep the popover open so the user can tap any alternate letter comfortably!
+      }
+    };
+
+    const handleWindowPointerCancel = (e: PointerEvent) => {
+      const press = activePressRef.current;
+      if (!press || press.pointerId !== e.pointerId) return;
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (press.openedByLongPress) {
+        // Never close an already-open popover if the mobile OS fires pointercancel after long-press
+        suppressClickUntilRef.current = Date.now() + SYNTHETIC_CLICK_SUPPRESS_MS;
+      }
+      activePressRef.current = null;
+      updateHoveredAlt(null);
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove, { passive: true });
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel);
+    };
+  }, [onChar, triggerKeyPulse, updateHoveredAlt]);
 
   // Compute key letter statuses from all previous guess evaluations + revealed green hints
   const letterStatuses: { [letter: string]: 'correct' | 'present' | 'absent' } = {};
@@ -209,24 +310,45 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
     }
   };
 
-  const handlePointerDown = (char: string, hasAlts: boolean) => {
+  const handlePointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    char: string,
+    hasAlts: boolean
+  ) => {
     if (disabled || !hasAlts) return;
-    longPressTriggeredRef.current = false;
-    clearLongPressTimer();
-    longPressTimerRef.current = window.setTimeout(() => {
-      longPressTriggeredRef.current = true;
-      setActivePopoverKey((prev) => (prev === char ? null : char));
-    }, 340);
-  };
+    // Ignore secondary mouse button here; desktop right-click is handled in onContextMenu
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-  const handlePointerUpOrLeave = () => {
     clearLongPressTimer();
+    updateHoveredAlt(null);
+    const press: LongPressStart = {
+      char,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      openedByLongPress: false,
+    };
+    activePressRef.current = press;
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      if (activePressRef.current !== press) return;
+      press.openedByLongPress = true;
+      longPressOpenedAtRef.current = Date.now();
+      suppressClickUntilRef.current = Date.now() + SYNTHETIC_CLICK_SUPPRESS_MS;
+      setActivePopoverKey(char);
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } catch {}
+    }, LONG_PRESS_DELAY_MS);
   };
 
   const handleKeyClick = (char: string) => {
     if (disabled) return;
-    if (longPressTriggeredRef.current) {
-      longPressTriggeredRef.current = false;
+    if (shouldSuppressKeyClick(suppressClickUntilRef.current, Date.now())) {
+      suppressClickUntilRef.current = 0;
       return;
     }
     setActivePopoverKey(null);
@@ -264,27 +386,42 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
           disabled={disabled}
           data-key={char}
           data-pulsing={isPulsing ? 'true' : undefined}
-          onPointerDown={() => handlePointerDown(char, hasAlts)}
-          onPointerUp={handlePointerUpOrLeave}
-          onPointerLeave={handlePointerUpOrLeave}
-          onPointerCancel={handlePointerUpOrLeave}
+          onPointerDown={(e) => handlePointerDown(e, char, hasAlts)}
           onClick={() => handleKeyClick(char)}
           onContextMenu={(e) => {
             if (hasAlts) {
               e.preventDefault();
-              setActivePopoverKey(activePopoverKey === char ? null : char);
+              e.stopPropagation();
+              const isTouchActive = Boolean(
+                activePressRef.current && activePressRef.current.char === char
+              );
+              const nextKey = resolvePopoverOnContextMenu({
+                char,
+                activePopoverKey,
+                longPressOpenedAt: longPressOpenedAtRef.current,
+                now: Date.now(),
+                isTouchPressActive: isTouchActive,
+              });
+              if (nextKey === char) {
+                longPressOpenedAtRef.current = Date.now();
+                suppressClickUntilRef.current = Date.now() + SYNTHETIC_CLICK_SUPPRESS_MS;
+              }
+              setActivePopoverKey(nextKey);
             }
           }}
           aria-label={hasAlts ? `حرف ${char} (${alts.join('، ')})` : `حرف ${char}`}
+          aria-expanded={hasAlts ? activePopoverKey === char : undefined}
           title={hasAlts ? `نگه دارید یا کلیک راست برای: ${alts.join(' ، ')}` : undefined}
-          className={`w-full h-11 sm:h-12 mobile-landscape:h-10 rounded-lg sm:rounded-xl mobile-landscape:rounded-lg text-sm sm:text-base mobile-landscape:text-xs font-bold flex flex-col items-center justify-center transition-colors active:scale-95 relative touch-manipulation select-none ${getKeyColor(
-            char
-          )} ${isPulsing ? `animate-key-pulse ${pulseTheme.pulseRingClass}` : ''}`}
+          className={`kalambaz-key w-full h-11 sm:h-12 mobile-landscape:h-10 rounded-lg sm:rounded-xl mobile-landscape:rounded-lg text-sm sm:text-base mobile-landscape:text-xs font-bold flex flex-col items-center justify-center transition-colors active:scale-95 relative select-none ${
+            hasAlts ? 'touch-none' : 'touch-manipulation'
+          } ${getKeyColor(char)} ${
+            isPulsing ? `animate-key-pulse ${pulseTheme.pulseRingClass}` : ''
+          }`}
         >
-          <span className="leading-none">{char}</span>
+          <span className="leading-none pointer-events-none">{char}</span>
           {hasAlts && (
             <span
-              className={`text-[9px] sm:text-[10px] leading-none mt-0.5 font-bold ${
+              className={`text-[9px] sm:text-[10px] leading-none mt-0.5 font-bold pointer-events-none ${
                 letterStatuses[char]
                   ? 'text-white/90'
                   : darkMode
@@ -300,30 +437,46 @@ export const PersianKeyboard: React.FC<PersianKeyboardProps> = ({
         {/* Long-press / right-click alternates popover */}
         {activePopoverKey === char && hasAlts && (
           <div
-            className={`absolute -top-13 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 p-1.5 rounded-xl shadow-xl ${
+            role="group"
+            aria-label={`حروف جایگزین ${char}`}
+            data-testid={`alt-popover-${char}`}
+            onContextMenu={(e) => e.preventDefault()}
+            className={`kalambaz-key absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 p-1.5 rounded-xl shadow-2xl border ${
               darkMode
-                ? 'bg-[#211836] shadow-black/50'
-                : 'bg-white shadow-emerald-950/15'
+                ? 'bg-[#211836] border-[#c084fc]/35 shadow-black/70'
+                : 'bg-white border-emerald-700/20 shadow-emerald-950/20'
             }`}
           >
-            {alts.map((alt) => (
-              <button
-                key={alt}
-                type="button"
-                onClick={() => {
-                  setActivePopoverKey(null);
-                  triggerKeyPulse(char);
-                  onChar(alt);
-                }}
-                className={`w-9 h-9 rounded-lg font-extrabold text-sm flex items-center justify-center transition-colors text-white ${
-                  darkMode
-                    ? 'bg-[#15803d] hover:bg-[#16a34a]'
-                    : 'bg-[#7e22ce] hover:bg-[#6b21a8]'
-                }`}
-              >
-                {alt}
-              </button>
-            ))}
+            {alts.map((alt) => {
+              const isSlideHovered = hoveredAlt === alt;
+              return (
+                <button
+                  key={alt}
+                  type="button"
+                  data-alt-char={alt}
+                  aria-label={`حرف ${alt}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    suppressClickUntilRef.current = 0;
+                    setActivePopoverKey(null);
+                    updateHoveredAlt(null);
+                    triggerKeyPulse(char);
+                    onChar(alt);
+                  }}
+                  className={`kalambaz-key w-10 h-10 rounded-lg font-extrabold text-base flex items-center justify-center transition-transform text-white touch-manipulation ${
+                    darkMode
+                      ? isSlideHovered
+                        ? 'bg-[#22c55e] scale-110 ring-2 ring-white'
+                        : 'bg-[#15803d] hover:bg-[#16a34a] active:scale-95'
+                      : isSlideHovered
+                      ? 'bg-[#9333ea] scale-110 ring-2 ring-[#14532d]'
+                      : 'bg-[#7e22ce] hover:bg-[#6b21a8] active:scale-95'
+                  }`}
+                >
+                  {alt}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

@@ -20,7 +20,12 @@ import { KALAMBAZ_SOCIALS, TelegramIcon, XSocialIcon } from '../SocialIcons';
 import { ReferralCard } from '../ReferralCard';
 import { StreakCalendar } from '../StreakCalendar';
 import { getStreakTier, getStreakTierLabelFa } from '../../utils/streakCalendar';
-import { renderInstagramStoryBlob } from '../../utils/instagramShareCard';
+import {
+  renderInstagramStoryBlob,
+  buildWebShareFilePayload,
+  isIosSafariLike,
+  triggerSafariSafePngDownload,
+} from '../../utils/instagramShareCard';
 import {
   PersianWordDefinition,
   fetchPersianWordDefinition,
@@ -177,13 +182,28 @@ export const StatsModal: React.FC<StatsModalProps> = ({
     }
   };
 
-  const triggerPngDownload = (dataUrl: string, filename: string) => {
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const isIosDevice = isIosSafariLike();
+
+  const tryNativeFileShare = async (blob: Blob, filename: string): Promise<'shared' | 'aborted' | 'unsupported'> => {
+    try {
+      const payload = buildWebShareFilePayload(blob, filename);
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files?: File[] }) => boolean;
+      };
+      if (typeof nav.share === 'function') {
+        const canShareFiles =
+          typeof nav.canShare === 'function' ? nav.canShare(payload) : true;
+        if (canShareFiles) {
+          // Pass ONLY `{ files }` — iOS Safari rejects or breaks Save Image/Instagram when `title`/`text` are combined with `files`
+          await nav.share(payload);
+          return 'shared';
+        }
+      }
+      return 'unsupported';
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return 'aborted';
+      return 'unsupported';
+    }
   };
 
   const handleOpenInstagramShare = async () => {
@@ -215,34 +235,31 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
   const handleNativeInstagramShare = async () => {
     if (!igPreview) return;
-    try {
-      const file = new File([igPreview.blob], igPreview.filename, {
-        type: 'image/png',
-      });
-      const nav = navigator as Navigator & {
-        canShare?: (data: { files?: File[] }) => boolean;
-      };
-      if (nav.share && nav.canShare?.({ files: [file] })) {
-        await nav.share({
-          files: [file],
-          title: 'نتیجه کلمباز امروز',
-          text: 'کلمه امروز کلمباز رو بدون لو دادن حروف ببین! 🥦 @kalambaz_ir',
-        });
-        return;
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-    }
+    const outcome = await tryNativeFileShare(igPreview.blob, igPreview.filename);
+    if (outcome === 'shared' || outcome === 'aborted') return;
 
-    // Fallback: download PNG directly so user can upload it to Instagram Stories
-    triggerPngDownload(igPreview.dataUrl, igPreview.filename);
-    onNotify?.('تصویر بدون حروف ذخیره شد! حالا در استوری اینستاگرام منتشرش کن 📸');
+    // Fallback when native file share is unavailable
+    triggerSafariSafePngDownload(igPreview.blob, igPreview.dataUrl, igPreview.filename);
+    onNotify?.(
+      isIosDevice
+        ? 'روی تصویر بالا نگه دارید و Save to Photos را بزنید 📸'
+        : 'تصویر بدون حروف ذخیره شد! حالا در استوری اینستاگرام منتشرش کن 📸'
+    );
   };
 
-  const handleDownloadInstagramPng = () => {
+  const handleDownloadInstagramPng = async () => {
     if (!igPreview) return;
-    triggerPngDownload(igPreview.dataUrl, igPreview.filename);
-    onNotify?.('تصویر نتیجه کلمباز با موفقیت دانلود شد 📸');
+    // On iPhone/iPad Safari, native Share Sheet lets users tap "Save Image" straight into Photos
+    if (isIosDevice) {
+      const outcome = await tryNativeFileShare(igPreview.blob, igPreview.filename);
+      if (outcome === 'shared' || outcome === 'aborted') return;
+    }
+    triggerSafariSafePngDownload(igPreview.blob, igPreview.dataUrl, igPreview.filename);
+    onNotify?.(
+      isIosDevice
+        ? 'فایل دانلود شد؛ همچنین می‌توانید با نگه‌داشتن روی تصویر، آن را در گالری ذخیره کنید 📸'
+        : 'تصویر نتیجه کلمباز با موفقیت دانلود شد 📸'
+    );
   };
 
   const handleToggleDefinition = async () => {
@@ -647,7 +664,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                 <img
                   src={igPreview.dataUrl}
                   alt="پیش‌نمایش تصویر نتیجه اینستاگرام کلمباز"
-                  className="max-h-[320px] w-auto rounded-2xl shadow-lg shadow-black/40"
+                  className="kalambaz-saveable-img max-h-[320px] w-auto rounded-2xl shadow-lg shadow-black/40"
                 />
               </div>
 
@@ -670,9 +687,18 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                   }`}
                 >
                   <Download className="w-4 h-4 shrink-0" />
-                  <span>دانلود تصویر (PNG)</span>
+                  <span>{isIosDevice ? 'ذخیره در گالری' : 'دانلود تصویر (PNG)'}</span>
                 </button>
               </div>
+              {isIosDevice && (
+                <p
+                  className={`mt-2 text-[10px] font-semibold text-center leading-relaxed ${
+                    darkMode ? 'text-[#c4b5fd]' : 'text-[#581c87]'
+                  }`}
+                >
+                  نکته آیفون: می‌توانید روی تصویر بالا نگه دارید و «Save to Photos» را بزنید.
+                </p>
+              )}
             </div>
           )}
 
