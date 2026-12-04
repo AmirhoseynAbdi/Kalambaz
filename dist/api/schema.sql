@@ -62,3 +62,36 @@ CREATE TABLE IF NOT EXISTS `referrals` (
   PRIMARY KEY (`invitee_username`),
   KEY `idx_referrals_referrer` (`referrer_username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `friendships` (
+  `user_low` VARCHAR(64) NOT NULL,
+  `user_high` VARCHAR(64) NOT NULL,
+  `requester_username` VARCHAR(64) NOT NULL,
+  `status` VARCHAR(16) NOT NULL DEFAULT 'pending',
+  `best_streak` INT NOT NULL DEFAULT 0,
+  `accepted_date` VARCHAR(20) DEFAULT NULL,
+  `created_at` VARCHAR(40) NOT NULL,
+  `updated_at` VARCHAR(40) NOT NULL,
+  PRIMARY KEY (`user_low`, `user_high`),
+  KEY `idx_friendships_low` (`user_low`),
+  KEY `idx_friendships_high` (`user_high`),
+  KEY `idx_friendships_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `friend_nudges` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `from_username` VARCHAR(64) NOT NULL,
+  `to_username` VARCHAR(64) NOT NULL,
+  `date_key` VARCHAR(20) NOT NULL,
+  `title` VARCHAR(191) NOT NULL,
+  `message` TEXT NOT NULL,
+  `icon_path` VARCHAR(128) NOT NULL DEFAULT '/notif-icon-fire.png',
+  `created_at` VARCHAR(40) NOT NULL,
+  `delivered_at` VARCHAR(40) DEFAULT NULL,
+  `read_at` VARCHAR(40) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_friend_nudge_day` (`from_username`, `to_username`, `date_key`),
+  KEY `idx_friend_nudges_to_date` (`to_username`, `date_key`),
+  KEY `idx_friend_nudges_from_date` (`from_username`, `date_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
