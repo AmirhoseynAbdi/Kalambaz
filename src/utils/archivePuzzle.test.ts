@@ -6,7 +6,13 @@ import {
   formatJalaliDateLabel,
   applyArchivePuzzleCompletion,
 } from './archivePuzzle.ts';
-import { buildPersianCalendarMonth, gregorianToJalaliParts } from './streakCalendar.ts';
+import {
+  buildPersianCalendarMonth,
+  computeWinningStreakRuns,
+  getEffectiveCompletedDates,
+  gregorianToJalaliParts,
+} from './streakCalendar.ts';
+import { computeFriendStreakState, extractUserCompletedDateSet } from './friendStreaks.ts';
 import { PlayerStats } from '../types.ts';
 
 test('isPlayablePuzzleDate enforces launch date lower bound and today upper bound', () => {
@@ -33,12 +39,12 @@ test('buildPersianCalendarMonth marks days before launch date as unplayable', ()
   assert.equal(launchDay.isPlayable, true);
 });
 
-test('applyArchivePuzzleCompletion records past win and seeds without breaking active daily streak', () => {
+test('applyArchivePuzzleCompletion NEVER affects daily streaks, calendar streak runs, or friend streaks', () => {
   const initial: PlayerStats = {
     gamesPlayed: 10,
     gamesWon: 9,
-    currentStreak: 5,
-    maxStreak: 5,
+    currentStreak: 1,
+    maxStreak: 2,
     points: 80,
     starterBonusGranted: true,
     guessDistribution: { 1: 1, 2: 2, 3: 3, 4: 2, 5: 1, 6: 0 },
@@ -46,26 +52,51 @@ test('applyArchivePuzzleCompletion records past win and seeds without breaking a
     completedDates: { '2026-12-04': [5] },
   };
 
-  // Winning a past puzzle updates completedDates + seeds + totals, preserves currentStreak & lastPlayedDate
-  const afterWin = applyArchivePuzzleCompletion(initial, '2026-11-20', true, 2, 5);
-  assert.equal(afterWin.gamesPlayed, 11);
-  assert.equal(afterWin.gamesWon, 10);
-  assert.equal(afterWin.currentStreak, 5);
-  assert.equal(afterWin.lastPlayedDate, '2026-12-04');
-  assert.deepEqual(afterWin.completedDates?.['2026-11-20'], [5]);
-  assert.ok((afterWin.points || 0) > 80);
+  // Win yesterday & 2 days ago via Archive
+  const afterArchive1 = applyArchivePuzzleCompletion(initial, '2026-12-03', true, 2, 5);
+  const afterArchive2 = applyArchivePuzzleCompletion(afterArchive1, '2026-12-02', true, 3, 5);
+
+  // Totals & points & archiveCompletedDates updated
+  assert.equal(afterArchive2.gamesPlayed, 12);
+  assert.equal(afterArchive2.gamesWon, 11);
+  assert.deepEqual(afterArchive2.archiveCompletedDates?.['2026-12-03'], [5]);
+  assert.deepEqual(afterArchive2.archiveCompletedDates?.['2026-12-02'], [5]);
+  assert.ok((afterArchive2.points || 0) > 80);
+
+  // Live streak fields completely untouched!
+  assert.equal(afterArchive2.currentStreak, 1);
+  assert.equal(afterArchive2.maxStreak, 2);
+  assert.equal(afterArchive2.lastPlayedDate, '2026-12-04');
+  assert.deepEqual(afterArchive2.completedDates, { '2026-12-04': [5] });
+
+  // Calendar streak runs ONLY count live completedDates (still 1 day, NOT 3!)
+  const liveMap = getEffectiveCompletedDates(afterArchive2);
+  const runs = computeWinningStreakRuns(liveMap);
+  assert.equal(runs.longestWinningStreak, 1);
+  assert.equal(runs.totalWonDays, 1);
+
+  // Friend streaks ONLY count live completedDates (still 1 day, NOT 3!)
+  const myLiveDates = extractUserCompletedDateSet(afterArchive2);
+  const friendLiveDates = new Set(['2026-12-02', '2026-12-03', '2026-12-04']);
+  const friendStreak = computeFriendStreakState({
+    myDates: myLiveDates,
+    friendDates: friendLiveDates,
+    todayKey: '2026-12-04',
+  });
+  assert.equal(friendStreak.currentStreak, 1);
 
   // Re-submitting same won archive length does not farm extra seeds
-  const duplicateWin = applyArchivePuzzleCompletion(afterWin, '2026-11-20', true, 1, 5);
-  assert.equal(duplicateWin.points, afterWin.points);
-  assert.equal(duplicateWin.gamesWon, afterWin.gamesWon);
+  const duplicateWin = applyArchivePuzzleCompletion(afterArchive2, '2026-12-03', true, 1, 5);
+  assert.equal(duplicateWin.points, afterArchive2.points);
+  assert.equal(duplicateWin.gamesWon, afterArchive2.gamesWon);
 
   // Losing a past puzzle NEVER resets the player's active daily streak
-  const afterLoss = applyArchivePuzzleCompletion(afterWin, '2026-11-19', false, 6, 4);
-  assert.equal(afterLoss.currentStreak, 5);
+  const afterLoss = applyArchivePuzzleCompletion(afterArchive2, '2026-11-19', false, 6, 4);
+  assert.equal(afterLoss.currentStreak, 1);
+  assert.equal(afterLoss.maxStreak, 2);
   assert.equal(afterLoss.lastPlayedDate, '2026-12-04');
-  assert.equal(afterLoss.gamesPlayed, 12);
-  assert.equal(afterLoss.gamesWon, 10);
+  assert.equal(afterLoss.gamesPlayed, 13);
+  assert.equal(afterLoss.gamesWon, 11);
 });
 
 test('formatJalaliDateLabel formats ISO dates to Persian Jalali labels', () => {

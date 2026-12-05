@@ -36,7 +36,8 @@ export interface PlayerStats {
   starterBonusGranted?: boolean;
   referralsCount?: number;
   referralPointsEarned?: number;
-  completedDates?: { [dateKey: string]: (4 | 5 | 6)[] }; // YYYY-MM-DD -> solved word lengths
+  completedDates?: { [dateKey: string]: (4 | 5 | 6)[] }; // YYYY-MM-DD -> live-day solved word lengths (counts toward streaks)
+  archiveCompletedDates?: { [dateKey: string]: (4 | 5 | 6)[] }; // YYYY-MM-DD -> archive solved word lengths (never affects streaks)
 }
 
 export interface UserAccount {

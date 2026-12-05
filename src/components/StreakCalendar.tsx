@@ -114,9 +114,10 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         viewMonth.month,
         todayDateKey,
         completedDates,
-        GAME_LAUNCH_DATE_KEY
+        GAME_LAUNCH_DATE_KEY,
+        stats.archiveCompletedDates || {}
       ),
-    [viewMonth.year, viewMonth.month, todayDateKey, completedDates]
+    [viewMonth.year, viewMonth.month, todayDateKey, completedDates, stats.archiveCompletedDates]
   );
 
   const isViewingCurrentMonth =
@@ -192,6 +193,12 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         return `bg-gradient-to-br from-[#f8fafc] via-[#cbd5e1] to-[#94a3b8] text-[#0f172a] font-black shadow-[0_0_8px_rgba(203,213,225,0.35)] ${selectedRing}`;
       }
       return `bg-[#15803d] text-white font-extrabold ${selectedRing}`;
+    }
+
+    if (cell.isArchiveWon) {
+      return darkMode
+        ? `bg-[#3b2266] text-[#e9d5ff] font-extrabold hover:bg-[#4b2d80] cursor-pointer ${selectedRing}`
+        : `bg-[#ede9fe] text-[#581c87] font-extrabold hover:bg-[#ddd6fe] cursor-pointer ${selectedRing}`;
     }
 
     if (cell.isToday) {
@@ -405,6 +412,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 onClick={() => setSelectedDayKey(cell.dateKey)}
                 data-date={cell.dateKey}
                 data-won={cell.isWon ? 'true' : 'false'}
+                data-archive-won={cell.isArchiveWon ? 'true' : 'false'}
                 data-playable={cell.isPlayable ? 'true' : 'false'}
                 data-streak-tier={cell.streakTier}
                 aria-label={`${cell.jalaliDay.toLocaleString('fa-IR')} ${monthData.monthName}${
@@ -412,6 +420,8 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                     ? ' - پیش از شروع کلمباز'
                     : cell.isWon
                     ? ` - تکمیل شده (استریک ${getStreakTierLabelFa(cell.streakTier)} ${cell.streakLength.toLocaleString('fa-IR')} روزه)`
+                    : cell.isArchiveWon
+                    ? ' - حل‌شده در آرشیو'
                     : cell.isPlayable
                     ? ' - قابل بازی'
                     : ''
@@ -426,7 +436,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 </span>
 
                 {/* Bottom micro-indicators */}
-                {cell.isWon && (
+                {cell.isWon ? (
                   <div className="flex items-center justify-center gap-0.5 mt-0.5 h-2">
                     {showEndpointIcon ? (
                       renderTierBadgeIcon(
@@ -446,7 +456,16 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
                     )}
                   </div>
-                )}
+                ) : cell.isArchiveWon ? (
+                  <div className="flex items-center justify-center gap-0.5 mt-0.5 h-2">
+                    {cell.archiveWonLengths.map((len) => (
+                      <span
+                        key={len}
+                        className={`w-1.5 h-1.5 rounded-full opacity-90 ${LENGTH_DOT_COLOR[len]}`}
+                      />
+                    ))}
+                  </div>
+                ) : null}
 
                 {/* Today subtle indicator dot when not yet won */}
                 {!cell.isWon && cell.isToday && (
@@ -480,10 +499,14 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 ) : (
                   'معمای روزانه حل شد ✓'
                 )
+              ) : selectedDayCell.isArchiveWon ? (
+                <>
+                  آرشیو حل‌شده ({selectedDayCell.archiveWonLengths.map((l) => `${l.toLocaleString('fa-IR')} حرفی`).join('، ')})
+                </>
               ) : selectedDayCell.isToday ? (
-                'هنوز معمای امروز حل نشده'
+                'معمای امروز هنوز حل نشده'
               ) : (
-                'معمای این روز هنوز حل نشده'
+                'حل نشده'
               )}
             </div>
             {selectedDayCell.isWon && (
@@ -493,6 +516,11 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                   {getStreakTierLabelFa(selectedDayCell.streakTier)} •{' '}
                   {selectedDayCell.streakLength.toLocaleString('fa-IR')} روزه
                 </span>
+              </div>
+            )}
+            {selectedDayCell.isArchiveWon && (
+              <div className="text-[10px] font-bold opacity-80 mt-0.5">
+                بازی آرشیو تأثیری روی استریک روزانه ندارد
               </div>
             )}
           </div>
@@ -526,7 +554,9 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                   <>
                     <Play className="w-3 h-3 shrink-0 fill-current" />
                     <span>
-                      {selectedDayCell.isWon ? 'بازی / مشاهده' : 'بازی معمای این روز'}
+                      {selectedDayCell.isWon || selectedDayCell.isArchiveWon
+                        ? 'بازی / مشاهده'
+                        : 'بازی معمای این روز'}
                     </span>
                   </>
                 )}
@@ -543,7 +573,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
             darkMode ? 'text-[#a78bfa]' : 'text-[#15803d]'
           }`}
         >
-          برای بازی معماهای گذشته، روی هر روز از ۱۱ دی ۱۴۰۴ تا امروز بزنید.
+          برای بازی معماهای گذشته از ۱۱ دی ۱۴۰۴ تا امروز روی هر روز بزنید (بدون تغییر در استریک).
         </p>
       )}
 

@@ -71,6 +71,8 @@ export interface CalendarDayCell {
   isPlayable: boolean;
   isWon: boolean;
   wonLengths: (4 | 5 | 6)[];
+  isArchiveWon: boolean;
+  archiveWonLengths: (4 | 5 | 6)[];
   streakLength: number;
   streakPosition: StreakPosition;
   streakTier: StreakTier;
@@ -220,11 +222,16 @@ export function getEffectiveCompletedDates(
     }
   }
 
-  // Merge any won puzzles from live gameStates
+  // Merge any live-day won puzzles from gameStates (strictly excluding past archive boards)
   if (gameStates) {
+    const todayKey = new Date();
+    const todayIso = `${todayKey.getFullYear()}-${String(todayKey.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(todayKey.getDate()).padStart(2, '0')}`;
     ([4, 5, 6] as const).forEach((len) => {
       const st = gameStates[len];
-      if (st && st.status === 'won' && ISO_DATE_RE.test(st.dateKey)) {
+      if (st && st.status === 'won' && st.dateKey === todayIso && ISO_DATE_RE.test(st.dateKey)) {
         const existing = result[st.dateKey] || [];
         if (!existing.includes(len)) {
           result[st.dateKey] = [...existing, len].sort((a, b) => a - b) as (4 | 5 | 6)[];
@@ -331,7 +338,8 @@ export function buildPersianCalendarMonth(
   jMonth: number,
   todayDateKey: string,
   completedDates: Record<string, (4 | 5 | 6)[]>,
-  launchDateKey: string = GAME_LAUNCH_DATE_KEY
+  launchDateKey: string = GAME_LAUNCH_DATE_KEY,
+  archiveCompletedDates: Record<string, (4 | 5 | 6)[]> = {}
 ): PersianCalendarMonthData {
   const { dateMeta } = computeWinningStreakRuns(completedDates);
   const startGreg = findGregorianStartOfJalaliMonth(jYear, jMonth);
@@ -351,6 +359,11 @@ export function buildPersianCalendarMonth(
     const weekdayIndex = getIranianWeekdayIndex(cursor);
     const isWon = cursor in completedDates;
     const wonLengths = isWon ? completedDates[cursor] : [];
+    const archiveWonLengths =
+      cursor in archiveCompletedDates && Array.isArray(archiveCompletedDates[cursor])
+        ? archiveCompletedDates[cursor]
+        : [];
+    const isArchiveWon = !isWon && archiveWonLengths.length > 0;
     const meta = isWon ? dateMeta[cursor] : undefined;
 
     if (isWon) {
@@ -388,6 +401,8 @@ export function buildPersianCalendarMonth(
       isPlayable: !isFuture && !isBeforeLaunch,
       isWon,
       wonLengths,
+      isArchiveWon,
+      archiveWonLengths,
       streakLength: meta?.streakLength || 0,
       streakPosition: meta?.position || 'none',
       streakTier: meta?.tier || 'none',

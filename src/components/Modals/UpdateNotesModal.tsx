@@ -197,7 +197,6 @@ export const UpdateNotesModal: React.FC<UpdateNotesModalProps> = ({
                       <img
                         src={safeImg}
                         alt={section.imageCaption || section.title}
-                        loading="lazy"
                         className="w-full max-h-[260px] object-contain mx-auto bg-black/25 transition-transform duration-200 group-hover:scale-[1.01]"
                       />
                       <span

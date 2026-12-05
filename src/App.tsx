@@ -162,6 +162,8 @@ export default function App() {
   // Today's Date String (YYYY-MM-DD) & currently active puzzle date (today or past archive)
   const todayStr = useMemo(() => getTodayDateString(), []);
   const [activeDateKey, setActiveDateKey] = useState<string>(() => todayStr);
+  const activeDateKeyRef = useRef<string>(activeDateKey);
+  activeDateKeyRef.current = activeDateKey;
   const isArchiveMode = activeDateKey !== todayStr;
 
   const buildGameStatesForDate = useCallback(
@@ -499,11 +501,11 @@ export default function App() {
         } catch {}
       }
 
-      if (activeDateKey === todayStr) {
+      if (activeDateKeyRef.current === todayStr) {
         setGameStates(buildGameStatesForDate(todayStr, account.gameStates, settings.hardMode));
       }
     },
-    [activeDateKey, todayStr, buildGameStatesForDate, settings.hardMode]
+    [todayStr, buildGameStatesForDate, settings.hardMode]
   );
 
   // On initial load, fetch latest profile from SQLite/MySQL server if a session token exists
@@ -1311,6 +1313,7 @@ export default function App() {
 
               <div dir="rtl" className="flex-1 sm:flex-none min-w-0 flex items-center justify-center">
                 <GameBoard
+                  key={`${activeDateKey}-${currentLength}`}
                   wordLength={currentLength}
                   guesses={currentGame.guesses}
                   evaluations={currentGame.evaluations}
@@ -1346,6 +1349,7 @@ export default function App() {
                 />
               </div>
               <PersianKeyboard
+                key={`kb-${activeDateKey}-${currentLength}`}
                 onChar={handleChar}
                 onEnter={handleEnter}
                 onDelete={handleDelete}

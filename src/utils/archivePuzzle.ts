@@ -46,8 +46,10 @@ export function getPuzzleStorageKey(length: 4 | 5 | 6, dateKey: string): string 
 }
 
 /**
- * Applies completion stats for a past (archive) puzzle without resetting or breaking
- * the player's active daily streak or downgrading lastPlayedDate.
+ * Applies completion stats for a past (archive) puzzle without affecting ANY streak:
+ * - Never touches currentStreak, maxStreak, lastPlayedDate, or live completedDates
+ * - Never affects calendar streak ribbons or friend streaks
+ * - Stores solved archive lengths in stats.archiveCompletedDates so the calendar displays them cleanly
  */
 export function applyArchivePuzzleCompletion(
   stats: PlayerStats,
@@ -60,13 +62,16 @@ export function applyArchivePuzzleCompletion(
   const newStats: PlayerStats = {
     ...baseStats,
     guessDistribution: { ...baseStats.guessDistribution },
-    completedDates: { ...(baseStats.completedDates || {}) },
+    completedDates: baseStats.completedDates ? { ...baseStats.completedDates } : undefined,
+    archiveCompletedDates: { ...(baseStats.archiveCompletedDates || {}) },
   };
 
-  const existingLengths = newStats.completedDates?.[archiveDateKey] || [];
-  const alreadyWonThisLength = existingLengths.includes(wordLength);
+  const liveLengths = newStats.completedDates?.[archiveDateKey] || [];
+  const archiveLengths = newStats.archiveCompletedDates?.[archiveDateKey] || [];
+  const alreadyWonThisLength =
+    liveLengths.includes(wordLength) || archiveLengths.includes(wordLength);
 
-  // Prevent duplicate point farming if this archive length was already recorded as won
+  // Prevent duplicate point farming if this date/length was already solved live or via archive
   if (isWin && alreadyWonThisLength) {
     return newStats;
   }
@@ -80,17 +85,17 @@ export function applyArchivePuzzleCompletion(
       (newStats.guessDistribution[clampedGuess] || 0) + 1;
     newStats.points = (Number(newStats.points) || 0) + calculateGuessPoints(clampedGuess, true);
 
-    const updatedLengths = Array.from(new Set([...existingLengths, wordLength])).sort(
+    const updatedArchiveLengths = Array.from(new Set([...archiveLengths, wordLength])).sort(
       (a, b) => a - b
     ) as (4 | 5 | 6)[];
-    newStats.completedDates = {
-      ...(newStats.completedDates || {}),
-      [archiveDateKey]: updatedLengths,
+    newStats.archiveCompletedDates = {
+      ...(newStats.archiveCompletedDates || {}),
+      [archiveDateKey]: updatedArchiveLengths,
     };
   }
 
-  // Note: currentStreak and lastPlayedDate are intentionally preserved untouched
-  // so playing past archive puzzles never breaks a player's active daily streak.
+  // Live streak fields (currentStreak, maxStreak, lastPlayedDate, completedDates)
+  // are strictly untouched — only live-day puzzle wins affect streaks.
   return newStats;
 }
 
