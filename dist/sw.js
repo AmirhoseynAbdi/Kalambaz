@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kalambaz-pwa-v5';
+const CACHE_NAME = 'kalambaz-pwa-v6';
 const META_CACHE_NAME = 'kalambaz-notif-meta-v1';
 const PROFILE_CACHE_URL = '/_kalambaz_notif_profile';
 
@@ -30,22 +30,20 @@ const MOOD_ICON_PATHS = {
   chaos: '/notif-icon-chaos.png',
 };
 
-const RAGE_BAIT_NOTIFICATIONS = [
-  { mood: 'fire', title: '🔥 {name}، کم آوردی؟', body: 'کلمه امروز سخته، فکر نکنم از پسش بربیای... 😏' },
-  { mood: 'amber', title: '⏰ استریکت داره میپره {name}!', body: 'دو دقیقه وقت نداری یا میترسی ببازی؟' },
-  { mood: 'chaos', title: '👀 بقیه حل کردن {name}...', body: 'فقط تو موندی! کلمه امروز رو ببین.' },
-  { mood: 'toxic', title: '🥦 {name}، مغزت خاموش شده؟', body: 'کلمه امروز ۲ ثانیه کار داره، بیا ثابت کن.' },
-  { mood: 'ice', title: '🥶 استریک {name} یخ زد!', body: 'یه روز نیای همه زحمتات میپره ها...' },
-  { mood: 'fire', title: '😤 {name}، قهر کردی؟', body: 'دیروز که خیلی ادعات میشد، پس کجایی؟' },
-  { mood: 'chaos', title: '😈 شرط میبندم نمیتونی {name}!', body: 'کلمه ۵ حرفی امروز اشکتو درمیاره.' },
-  { mood: 'amber', title: '🚨 اخطار به {name}!', body: 'بروکلی کلمباز از دستت شاکی شده. بیا یه دست بزن.' },
-  { mood: 'toxic', title: '🤭 {name}، جا زدی؟', body: 'همه دارن رکورد میزنن، تو هنوز نیومدی!' },
-  { mood: 'ice', title: '💔 {name}، ما رو یادت رفت...', body: 'کلمباز تنها مونده. فقط یه کلمه حدس بزن!' },
-  { mood: 'fire', title: '🔥 {name}، اینو حل کن ببینم!', body: '۹۰٪ امروز تو ۶ حرفی گیر کردن، تو چی؟' },
-  { mood: 'chaos', title: '⚡ {name}، وقت کمه!', body: 'رقیبات ازت جلو زدن، جدول منتظرته.' },
-  { mood: 'amber', title: '👀 {name}، هنوز اسکرول میکنی؟', body: 'به جای گوشی‌گردی الکی، کلمه امروزو بزن!' },
-  { mood: 'toxic', title: '🧠 {name}، لغت‌هات تموم شد؟', body: 'بیا ببینیم امروز تو چند حدس میبازی 😜' },
-  { mood: 'ice', title: '⏳ آخرین اخطار به {name}!', body: 'نصف روز رفت و هنوز یه دونه هم حل نکردی!' },
+// Warm, natural Persian daily puzzle reminders (avoids alarmist/spam trigger phrases)
+const DAILY_REMINDER_NOTIFICATIONS = [
+  { mood: 'toxic', title: '🥦 معمای امروز کلمباز آماده است', body: '{name}، کلمات ۴، ۵ و ۶ حرفی امروز منتشر شدند.' },
+  { mood: 'fire', title: 'کلمه امروز کلمباز را امتحان کن', body: '{name}، وقت یک دست کلمه‌بازی کوتاه و جذاب است.' },
+  { mood: 'amber', title: 'یادآور استریک روزانه کلمباز', body: '{name}، با حل یک کلمه استریک امروزت را حفظ کن.' },
+  { mood: 'chaos', title: 'چالش تازه کلمباز منتظرته', body: '{name}، فکر می‌کنی کلمه ۵ حرفی امروز را در چند حدس پیدا کنی؟' },
+  { mood: 'ice', title: 'معمای جدید امروز در کلمباز', body: '{name}، جدول امروز آماده است؛ بیا ببینیم چطور پیش می‌رود.' },
+  { mood: 'toxic', title: 'وقت بازی کلمه روزانه است', body: '{name}، دو دقیقه استراحت کن و کلمه امروز کلمباز را حدس بزن.' },
+  { mood: 'fire', title: 'استریک روزانه‌ات را ادامه بده', body: '{name}، معماهای امروز کلمباز در دسترس هستند.' },
+  { mood: 'amber', title: 'کلمباز امروزت آماده شده', body: '{name}، کلمه جدید امروز را همین حالا امتحان کن.' },
+  { mood: 'chaos', title: 'یه دست کلمباز بزنیم؟', body: '{name}، ببین کلمه ۴ یا ۵ حرفی امروز را پیدا می‌کنی؟' },
+  { mood: 'ice', title: 'کلمات تازه امروز منتشر شدند', body: '{name}، جدول ۴، ۵ و ۶ حرفی امروز منتظر حدس اولت است.' },
+  { mood: 'fire', title: 'رکورد جدیدی در راه است', body: '{name}، معمای امروز کلمباز آماده حل شدن است.' },
+  { mood: 'toxic', title: 'سلام {name}، معمای امروزت اینجاست', body: 'یک کلمه جدید برای تمرین ذهن در کلمباز آماده شده.' },
 ];
 
 self.addEventListener('install', (event) => {
@@ -146,13 +144,13 @@ async function saveNotificationLastIndex(username, lastIndex) {
 }
 
 function pickRandomSwNotification(username, lastIndex) {
-  const count = RAGE_BAIT_NOTIFICATIONS.length;
-  const cleanName = username && username.trim() ? username.trim() : 'رفیق';
+  const count = DAILY_REMINDER_NOTIFICATIONS.length;
+  const cleanName = username && username.trim() ? username.trim() : 'دوست عزیز';
   let idx = Math.floor(Math.random() * count);
   if (count > 1 && typeof lastIndex === 'number' && idx === lastIndex) {
     idx = (idx + 1) % count;
   }
-  const chosen = RAGE_BAIT_NOTIFICATIONS[idx] || RAGE_BAIT_NOTIFICATIONS[0];
+  const chosen = DAILY_REMINDER_NOTIFICATIONS[idx] || DAILY_REMINDER_NOTIFICATIONS[0];
   return {
     index: idx,
     iconPath: MOOD_ICON_PATHS[chosen.mood] || '/icon-192.png',
@@ -161,7 +159,18 @@ function pickRandomSwNotification(username, lastIndex) {
   };
 }
 
-// Handle real background Web Push notifications even when Chrome/PWA is closed
+function base64UrlToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+// Handle real background Web Push notifications (with RFC 8291 encrypted payload) even when Chrome/PWA is closed
 self.addEventListener('push', (event) => {
   event.waitUntil(
     (async () => {
@@ -183,12 +192,13 @@ self.addEventListener('push', (event) => {
         }
       }
 
+      // Fallback only for legacy empty wakeup pushes without an encrypted RFC 8291 payload
       if (!parsedPayload && self.registration && self.registration.pushManager) {
         try {
           const sub = await self.registration.pushManager.getSubscription();
           if (sub && sub.endpoint) {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3000);
+            const timer = setTimeout(() => controller.abort(), 3500);
             try {
               const res = await fetch('/api/push/pending-notification', {
                 method: 'POST',
@@ -226,14 +236,14 @@ self.addEventListener('push', (event) => {
       await saveNotificationLastIndex(activeUsername, picked.index);
 
       const resolveSameOriginAsset = (candidate, fallbackPath) => {
-        const path =
+        const assetPath =
           typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')
             ? candidate
             : fallbackPath;
-        return new URL(path, self.location.origin).href;
+        return new URL(assetPath, self.location.origin).href;
       };
 
-      const cleanName = activeUsername || 'رفیق';
+      const cleanName = activeUsername || 'دوست عزیز';
       const title =
         typeof parsedPayload?.title === 'string' && parsedPayload.title
           ? parsedPayload.title.replace(/\{name\}/g, cleanName)
@@ -252,6 +262,7 @@ self.addEventListener('push', (event) => {
         typeof parsedPayload?.tag === 'string' && parsedPayload.tag
           ? parsedPayload.tag
           : 'kalambaz-daily-push';
+      const renotify = parsedPayload?.renotify === true;
 
       await self.registration.showNotification(title, {
         body,
@@ -260,14 +271,45 @@ self.addEventListener('push', (event) => {
         dir: 'rtl',
         lang: 'fa-IR',
         tag,
-        renotify: true,
+        renotify,
         data: { url },
       });
     })()
   );
 });
 
-// Focus or open Kalambaz when the user taps a daily reminder notification
+// Automatically re-subscribe if the browser rotates the push endpoint in the background
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const keyRes = await fetch('/api/push/public-key');
+        if (!keyRes.ok) return;
+        const keyData = await keyRes.json();
+        const publicKey = typeof keyData?.publicKey === 'string' ? keyData.publicKey.trim() : '';
+        if (!publicKey) return;
+
+        const newSub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64UrlToUint8Array(publicKey),
+        });
+        const json = newSub.toJSON();
+        if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+
+        await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+          }),
+        });
+      } catch {}
+    })()
+  );
+});
+
+// Focus or open Kalambaz when the user taps a notification
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const rawUrl =

@@ -80,6 +80,8 @@ function getDefaultStats(): array {
         'starterBonusGranted' => true,
         'referralsCount' => 0,
         'referralPointsEarned' => 0,
+        'streakFreezes' => 3,
+        'frozenDates' => [],
     ];
 }
 
@@ -578,6 +580,70 @@ if ($route === 'push/unsubscribe' && $method === 'POST') {
     $del->execute([$endpointHash]);
 
     sendJson(200, ['ok' => true, 'subscribed' => false]);
+}
+
+// 8b. POST /api/push/test-self — send a real RFC 8291 encrypted push notification to the requesting device
+if ($route === 'push/test-self' && $method === 'POST') {
+    $epCheck = validatePushEndpointUrl($body['endpoint'] ?? null);
+    if (!$epCheck['valid']) {
+        sendJson(400, ['error' => $epCheck['error']]);
+    }
+
+    $endpointHash = hash('sha256', $epCheck['endpoint']);
+    $subStmt = $pdo->prepare('SELECT endpoint_hash, endpoint, p256dh, auth, username FROM push_subscriptions WHERE endpoint_hash = ?');
+    $subStmt->execute([$endpointHash]);
+    $sub = $subStmt->fetch();
+    if (!$sub) {
+        sendJson(404, ['error' => 'اشتراک اعلان برای این دستگاه ثبت نشده است.']);
+    }
+
+    try {
+        $configPath = __DIR__ . '/db-config.php';
+        $config = file_exists($configPath) ? require $configPath : [];
+        $vapid = getOrCreateVapidKeys($pdo, is_array($config) ? $config : []);
+        $displayName = !empty($sub['username']) && trim((string)$sub['username']) !== ''
+            ? trim((string)$sub['username'])
+            : 'دوست عزیز';
+        $payload = [
+            'title' => '🥦 اعلان پس‌زمینه کلمباز فعال است',
+            'body' => "{$displayName}، این اعلان مستقیم از سرور ارسال شد و حتی با مرورگر بسته هم کار می‌کند.",
+            'icon' => '/notif-icon-toxic.png',
+            'badge' => '/notification-badge-96.png',
+            'tag' => 'kalambaz-test',
+            'url' => '/',
+        ];
+
+        $res = dispatchWebPushMessage(
+            (string)$sub['endpoint'],
+            $vapid,
+            $payload,
+            (string)($sub['p256dh'] ?? ''),
+            (string)($sub['auth'] ?? ''),
+            300,
+            'kalambaz-test'
+        );
+
+        if (!empty($res['ok'])) {
+            sendJson(200, ['ok' => true, 'status' => (int)$res['status']]);
+        }
+        if (!empty($res['expired'])) {
+            $del = $pdo->prepare('DELETE FROM push_subscriptions WHERE endpoint_hash = ?');
+            $del->execute([$endpointHash]);
+            sendJson(410, [
+                'ok' => false,
+                'expired' => true,
+                'error' => 'اشتراک اعلان این دستگاه منقضی شده بود؛ لطفاً اعلان را یک بار خاموش و روشن کنید.',
+            ]);
+        }
+
+        sendJson(502, [
+            'ok' => false,
+            'status' => (int)($res['status'] ?? 0),
+            'error' => 'سرویس‌دهنده اعلان پاسخ نداد؛ لطفاً دوباره امتحان کنید.',
+        ]);
+    } catch (Throwable $e) {
+        sendJson(500, ['error' => 'خطا در ارسال اعلان آزمایشی سرور.']);
+    }
 }
 
 // 9. GET /api/word-definition — public Persian dictionary lookup (fa.wiktionary.org -> fa.wikipedia.org)

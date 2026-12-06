@@ -301,15 +301,151 @@ function buildVapidAuthHeader(string $audienceOrigin, array $vapid): string {
 }
 
 /**
- * Send a standards-compliant VAPID-signed Web Push wake notification via cURL.
+ * Convert a 65-byte uncompressed P-256 public key (0x04 || X || Y) into an SPKI PEM string
+ * so PHP's openssl_pkey_derive() can perform ECDH with it.
  */
-function dispatchWebPushWakeup(string $endpoint, array $vapid, int $ttlSeconds = 86400): array {
+function rawP256PublicKeyToPem(string $raw65): string {
+    // Fixed ASN.1 SPKI prefix for id-ecPublicKey + prime256v1 (26 bytes)
+    $spkiPrefix = hex2bin('3059301306072a8648ce3d020106082a8648ce3d030107034200');
+    $der = $spkiPrefix . $raw65;
+    return "-----BEGIN PUBLIC KEY-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END PUBLIC KEY-----\n";
+}
+
+function pushHkdfExtract(string $salt, string $ikm): string {
+    return hash_hmac('sha256', $ikm, $salt, true);
+}
+
+function pushHkdfExpand(string $prk, string $info, int $length): string {
+    return substr(hash_hmac('sha256', $info . "\x01", $prk, true), 0, $length);
+}
+
+/**
+ * Encrypt a JSON push payload per RFC 8291 + RFC 8188 (aes128gcm) using native PHP OpenSSL.
+ * Returns null if the server's OpenSSL build lacks openssl_pkey_derive (clean fallback to wakeup).
+ */
+function encryptWebPushPayloadPhp(array $payload, string $clientP256dhB64Url, string $clientAuthB64Url): ?string {
+    if (!function_exists('openssl_pkey_derive')) {
+        return null;
+    }
+
+    $uaPublic = pushBase64UrlDecode($clientP256dhB64Url);
+    $authSecret = pushBase64UrlDecode($clientAuthB64Url);
+    if (strlen($uaPublic) !== 65 || ord($uaPublic[0]) !== 0x04 || strlen($authSecret) !== 16) {
+        return null;
+    }
+
+    $plaintext = json_encode($payload, JSON_UNESCAPED_UNICODE);
+    if (!is_string($plaintext) || strlen($plaintext) > 3800) {
+        return null;
+    }
+
+    $ephemeral = openssl_pkey_new([
+        'curve_name' => 'prime256v1',
+        'private_key_type' => OPENSSL_KEYTYPE_EC,
+    ]);
+    if ($ephemeral === false) {
+        return null;
+    }
+
+    $details = openssl_pkey_get_details($ephemeral);
+    if (!is_array($details) || empty($details['ec']['x']) || empty($details['ec']['y'])) {
+        return null;
+    }
+    $asPublic = "\x04"
+        . str_pad($details['ec']['x'], 32, "\x00", STR_PAD_LEFT)
+        . str_pad($details['ec']['y'], 32, "\x00", STR_PAD_LEFT);
+
+    $peerPubKey = openssl_pkey_get_public(rawP256PublicKeyToPem($uaPublic));
+    if ($peerPubKey === false) {
+        return null;
+    }
+
+    $ecdhSecret = @openssl_pkey_derive($peerPubKey, $ephemeral, 32);
+    if (!is_string($ecdhSecret) || strlen($ecdhSecret) === 0) {
+        return null;
+    }
+    $ecdhSecret = str_pad($ecdhSecret, 32, "\x00", STR_PAD_LEFT);
+
+    // RFC 8291 §3.3
+    $prkKey = pushHkdfExtract($authSecret, $ecdhSecret);
+    $keyInfo = "WebPush: info\x00" . $uaPublic . $asPublic;
+    $ikm = pushHkdfExpand($prkKey, $keyInfo, 32);
+
+    // RFC 8188 §2.2 & §2.3
+    $salt = random_bytes(16);
+    $prk = pushHkdfExtract($salt, $ikm);
+    $cek = pushHkdfExpand($prk, "Content-Encoding: aes128gcm\x00", 16);
+    $nonce = pushHkdfExpand($prk, "Content-Encoding: nonce\x00", 12);
+
+    $tag = '';
+    $ciphertext = openssl_encrypt(
+        $plaintext . "\x02",
+        'aes-128-gcm',
+        $cek,
+        OPENSSL_RAW_DATA,
+        $nonce,
+        $tag,
+        '',
+        16
+    );
+    if (!is_string($ciphertext) || strlen($tag) !== 16) {
+        return null;
+    }
+
+    // Header: salt(16) || rs(4, BE=4096) || idlen(1, =65) || asPublic(65)
+    return $salt . pack('N', 4096) . "\x41" . $asPublic . $ciphertext . $tag;
+}
+
+/**
+ * Send a standards-compliant VAPID-signed Web Push notification with RFC 8291 encrypted payload
+ * and `Urgency: high` so mobile devices receive it reliably even when the browser/PWA is closed.
+ */
+function dispatchWebPushMessage(
+    string $endpoint,
+    array $vapid,
+    ?array $payload = null,
+    ?string $p256dh = null,
+    ?string $auth = null,
+    int $ttlSeconds = 43200,
+    ?string $topic = null
+): array {
     $check = validatePushEndpointUrl($endpoint);
     if (!$check['valid']) {
         return ['ok' => false, 'status' => 400, 'expired' => true];
     }
 
     $authHeader = buildVapidAuthHeader($check['origin'], $vapid);
+    $encryptedBody = null;
+    if (is_array($payload) && is_string($p256dh) && $p256dh !== '' && is_string($auth) && $auth !== '') {
+        try {
+            $encryptedBody = encryptWebPushPayloadPhp($payload, $p256dh, $auth);
+        } catch (Throwable $e) {
+            $encryptedBody = null;
+        }
+    }
+
+    $headers = [
+        'TTL: ' . max(60, min(86400 * 7, $ttlSeconds)),
+        'Urgency: high',
+        'Authorization: ' . $authHeader,
+    ];
+
+    $rawTopic = $topic ?? (is_array($payload) && isset($payload['tag']) ? (string)$payload['tag'] : '');
+    $cleanTopic = substr(preg_replace('/[^A-Za-z0-9_-]/', '', $rawTopic) ?: '', 0, 32);
+    if ($cleanTopic !== '') {
+        $headers[] = 'Topic: ' . $cleanTopic;
+    }
+
+    $postBody = '';
+    if (is_string($encryptedBody) && strlen($encryptedBody) > 0) {
+        $postBody = $encryptedBody;
+        $headers[] = 'Content-Encoding: aes128gcm';
+        $headers[] = 'Content-Type: application/octet-stream';
+        $headers[] = 'Content-Length: ' . strlen($encryptedBody);
+    } else {
+        $headers[] = 'Content-Length: 0';
+    }
+
     $ch = curl_init($check['endpoint']);
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
@@ -320,13 +456,8 @@ function dispatchWebPushWakeup(string $endpoint, array $vapid, int $ttlSeconds =
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_POSTFIELDS => '',
-        CURLOPT_HTTPHEADER => [
-            'TTL: ' . $ttlSeconds,
-            'Urgency: normal',
-            'Authorization: ' . $authHeader,
-            'Content-Length: 0',
-        ],
+        CURLOPT_POSTFIELDS => $postBody,
+        CURLOPT_HTTPHEADER => $headers,
     ]);
 
     curl_exec($ch);
@@ -339,4 +470,19 @@ function dispatchWebPushWakeup(string $endpoint, array $vapid, int $ttlSeconds =
         'status' => $status,
         'expired' => $expired,
     ];
+}
+
+/**
+ * Backwards-compatible wrapper for sending VAPID Web Push (with optional encrypted payload).
+ */
+function dispatchWebPushWakeup(
+    string $endpoint,
+    array $vapid,
+    int $ttlSeconds = 43200,
+    ?array $payload = null,
+    ?string $p256dh = null,
+    ?string $auth = null,
+    ?string $topic = null
+): array {
+    return dispatchWebPushMessage($endpoint, $vapid, $payload, $p256dh, $auth, $ttlSeconds, $topic);
 }
