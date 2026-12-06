@@ -7,11 +7,12 @@ import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import {
   type VapidKeyPair,
+  type WebPushPayload,
   generateVapidKeyPair,
   validatePushEndpoint,
   validateSubscriptionKeys,
   sha256Hex,
-  sendWebPushWakeup,
+  sendWebPushMessage,
 } from './src/server/webPush.ts';
 import {
   createGeminiPostGenerator,
@@ -153,6 +154,8 @@ const DEFAULT_STATS = {
   starterBonusGranted: true,
   referralsCount: 0,
   referralPointsEarned: 0,
+  streakFreezes: 3,
+  frozenDates: [],
 };
 
 function hashPassword(password: string): string {
@@ -601,6 +604,89 @@ async function startServer() {
     }
   });
 
+  // Web Push: send a real RFC 8291 encrypted test push to the requesting device's own subscription
+  const testPushCooldowns = new Map<string, number>();
+  app.post('/api/push/test-self', async (req, res) => {
+    try {
+      const epCheck = validatePushEndpoint(req.body?.endpoint);
+      if (!epCheck.valid || !epCheck.endpoint) {
+        res.status(400).json({ error: epCheck.error || 'آدرس اشتراک اعلان نامعتبر است.' });
+        return;
+      }
+
+      const endpointHash = sha256Hex(epCheck.endpoint);
+      const lastSentAt = testPushCooldowns.get(endpointHash) || 0;
+      if (Date.now() - lastSentAt < 10_000) {
+        res.status(429).json({ error: 'لطفاً چند ثانیه صبر کنید و دوباره امتحان کنید.' });
+        return;
+      }
+
+      const sub = db
+        .prepare(
+          'SELECT endpoint_hash, endpoint, p256dh, auth, username FROM push_subscriptions WHERE endpoint_hash = ?'
+        )
+        .get(endpointHash) as
+        | {
+            endpoint_hash: string;
+            endpoint: string;
+            p256dh: string;
+            auth: string;
+            username: string | null;
+          }
+        | undefined;
+
+      if (!sub) {
+        res.status(404).json({ error: 'اشتراک اعلان برای این دستگاه ثبت نشده است.' });
+        return;
+      }
+
+      const vapid = getOrCreateServerVapidKeys();
+      const displayName = sub.username?.trim() || 'دوست عزیز';
+      const payload: WebPushPayload = {
+        title: '🥦 اعلان پس‌زمینه کلمباز فعال است',
+        body: `${displayName}، این اعلان مستقیم از سرور ارسال شد و حتی با مرورگر بسته هم کار می‌کند.`,
+        icon: '/notif-icon-toxic.png',
+        badge: '/notification-badge-96.png',
+        tag: 'kalambaz-test',
+        url: '/',
+      };
+
+      const result = await sendWebPushMessage(sub, vapid, payload, {
+        ttlSeconds: 300,
+        urgency: 'high',
+        topic: 'kalambaz-test',
+      });
+
+      if (result.ok) {
+        testPushCooldowns.set(endpointHash, Date.now());
+        if (testPushCooldowns.size > 500) {
+          testPushCooldowns.clear();
+        }
+        res.json({ ok: true, status: result.status });
+        return;
+      }
+
+      if (result.expired) {
+        db.prepare('DELETE FROM push_subscriptions WHERE endpoint_hash = ?').run(endpointHash);
+        res.status(410).json({
+          ok: false,
+          expired: true,
+          error: 'اشتراک اعلان این دستگاه منقضی شده بود؛ لطفاً اعلان را یک بار خاموش و روشن کنید.',
+        });
+        return;
+      }
+
+      res.status(502).json({
+        ok: false,
+        status: result.status,
+        error: 'سرویس‌دهنده اعلان پاسخ نداد؛ لطفاً دوباره امتحان کنید.',
+      });
+    } catch (err) {
+      console.error('Push test-self error:', err);
+      res.status(500).json({ error: 'خطا در ارسال اعلان آزمایشی سرور.' });
+    }
+  });
+
   // Public Persian dictionary lookup proxy (fa.wiktionary.org -> fa.wikipedia.org fallback)
   const definitionCache = new Map<string, { ts: number; definition: PersianWordDefinition | null }>();
   const DEFINITION_CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
@@ -735,8 +821,47 @@ async function startServer() {
       let failed = 0;
       const nowIso = new Date().toISOString();
 
-      for (const sub of subs) {
-        const result = await sendWebPushWakeup(sub, vapid, 86400);
+      const dailyTemplates = [
+        {
+          title: '🥦 معمای امروز کلمباز آماده است',
+          body: '{name}، کلمات ۴، ۵ و ۶ حرفی امروز منتشر شدند.',
+          icon: '/notif-icon-fire.png',
+        },
+        {
+          title: 'یادآور استریک روزانه کلمباز',
+          body: '{name}، با حل یک کلمه استریک امروزت را حفظ کن.',
+          icon: '/notif-icon-amber.png',
+        },
+        {
+          title: 'چالش تازه کلمباز منتظرته',
+          body: '{name}، ببین کلمه ۵ حرفی امروز را در چند حدس پیدا می‌کنی.',
+          icon: '/notif-icon-toxic.png',
+        },
+        {
+          title: 'معمای جدید امروز در کلمباز',
+          body: '{name}، جدول امروز آماده است؛ دو دقیقه وقت بگذار و امتحانش کن.',
+          icon: '/notif-icon-ice.png',
+        },
+      ];
+      const dayHash = Array.from(todayTehran).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+      for (let i = 0; i < subs.length; i++) {
+        const sub = subs[i];
+        const tpl = dailyTemplates[(dayHash + i) % dailyTemplates.length];
+        const displayName = sub.username?.trim() || 'رفیق';
+        const payload: WebPushPayload = {
+          title: tpl.title.replace(/\{name\}/g, displayName),
+          body: tpl.body.replace(/\{name\}/g, displayName),
+          icon: tpl.icon,
+          badge: '/notification-badge-96.png',
+          tag: 'kalambaz-daily',
+          url: '/',
+        };
+        const result = await sendWebPushMessage(sub, vapid, payload, {
+          ttlSeconds: 43200,
+          urgency: 'high',
+          topic: 'kalambaz-daily',
+        });
         if (result.ok) {
           markStmt.run(todayTehran, nowIso, sub.endpoint_hash);
           sent++;

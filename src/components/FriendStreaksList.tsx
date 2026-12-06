@@ -2,6 +2,7 @@ import React from 'react';
 import { BellRing, Check, Flame, Loader2, UserPlus, Users } from 'lucide-react';
 import { FriendStreakEntry } from '../types';
 import { getNudgeableFriends } from '../utils/friendStreaks';
+import { VeggieAvatar } from './VeggieAvatar';
 
 interface FriendStreaksListProps {
   friends: FriendStreakEntry[];
@@ -160,7 +161,6 @@ export const FriendStreaksList: React.FC<FriendStreaksListProps> = ({
         {visibleFriends.map((friend) => {
           const statusMeta = getStatusMeta(friend);
           const isNudgingThis = isNudgingAll || nudgingTarget === friend.username;
-          const initial = Array.from(friend.username.trim())[0] || '؟';
 
           return (
             <div
@@ -172,25 +172,23 @@ export const FriendStreaksList: React.FC<FriendStreaksListProps> = ({
                   : 'bg-[#eefaf2] border border-emerald-950/8'
               }`}
             >
-              {/* Right side (RTL): Avatar + Name + Mutual Streak + Today Status */}
+              {/* Right side (RTL): Veggie Avatar + Name + Mutual Streak + Today Status */}
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0 ${
+                <VeggieAvatar
+                  config={friend.avatar}
+                  username={friend.username}
+                  size={40}
+                  roundedClass="rounded-xl"
+                  className={
                     friend.bothSolvedToday
-                      ? darkMode
-                        ? 'bg-[#164a2d] text-[#86efac]'
-                        : 'bg-[#bbf7d0] text-[#14532d]'
+                      ? 'ring-2 ring-[#22c55e]'
                       : friend.atRisk
-                      ? darkMode
-                        ? 'bg-[#422a10] text-[#fcd34d]'
-                        : 'bg-[#fef3c7] text-[#b45309]'
+                      ? 'ring-2 ring-[#f59e0b]'
                       : darkMode
-                      ? 'bg-[#2a1f45] text-[#d8b4fe]'
-                      : 'bg-[#e9d5ff] text-[#6b21a8]'
-                  }`}
-                >
-                  {initial}
-                </div>
+                      ? 'ring-1 ring-white/15'
+                      : 'ring-1 ring-emerald-950/10'
+                  }
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 min-w-0">

@@ -11,7 +11,7 @@ import {
   NOTIFICATION_MOOD_ICON_PATHS,
 } from './notifications';
 
-test('shouldTriggerDailyNotification triggers only when enabled, granted, unsolved, and not yet notified today', () => {
+test('shouldTriggerDailyNotification triggers only when enabled, granted, unsolved, hidden, and not yet notified today', () => {
   assert.equal(
     shouldTriggerDailyNotification({
       enabled: true,
@@ -19,8 +19,22 @@ test('shouldTriggerDailyNotification triggers only when enabled, granted, unsolv
       todayDateKey: '2026-11-21',
       lastNotifiedDateKey: null,
       hasUnsolvedPuzzleToday: true,
+      isPageVisible: false,
     }),
     true
+  );
+
+  // Never spam a notification while user is actively viewing the page
+  assert.equal(
+    shouldTriggerDailyNotification({
+      enabled: true,
+      permission: 'granted',
+      todayDateKey: '2026-11-21',
+      lastNotifiedDateKey: null,
+      hasUnsolvedPuzzleToday: true,
+      isPageVisible: true,
+    }),
+    false
   );
 
   // Already notified today -> false
@@ -93,8 +107,8 @@ test('getNotificationStatusLabel returns accurate Persian status strings', () =>
   );
 });
 
-test('shouldAutoEnableNotificationsOnTrigger enables on first win and first login while respecting opt-out and denial', () => {
-  // First win with default permission and not yet prompted -> true
+test('shouldAutoEnableNotificationsOnTrigger NEVER auto-prompts default permission (anti-spam) and only silently syncs already-granted permission', () => {
+  // Unsolicited browser permission prompt on first win/login must be FALSE (prevents Chrome spam flag)
   assert.equal(
     shouldAutoEnableNotificationsOnTrigger({
       trigger: 'first_win',
@@ -103,10 +117,9 @@ test('shouldAutoEnableNotificationsOnTrigger enables on first win and first logi
       optedOut: false,
       alreadyAutoPromptedForTrigger: false,
     }),
-    true
+    false
   );
 
-  // First login with default permission -> true even if first_win happened earlier
   assert.equal(
     shouldAutoEnableNotificationsOnTrigger({
       trigger: 'first_login',
@@ -115,10 +128,10 @@ test('shouldAutoEnableNotificationsOnTrigger enables on first win and first logi
       optedOut: false,
       alreadyAutoPromptedForTrigger: false,
     }),
-    true
+    false
   );
 
-  // Already granted in browser but not yet enabled in app -> silently turns ON
+  // Already granted in browser but not yet enabled in app -> silently turns ON without prompting
   assert.equal(
     shouldAutoEnableNotificationsOnTrigger({
       trigger: 'first_login',
@@ -130,23 +143,11 @@ test('shouldAutoEnableNotificationsOnTrigger enables on first win and first logi
     true
   );
 
-  // Already prompted for same trigger with default permission -> do not spam
-  assert.equal(
-    shouldAutoEnableNotificationsOnTrigger({
-      trigger: 'first_win',
-      permission: 'default',
-      enabled: false,
-      optedOut: false,
-      alreadyAutoPromptedForTrigger: true,
-    }),
-    false
-  );
-
-  // Explicitly opted out in Settings -> respect user choice
+  // Explicitly opted out in Settings -> respect user choice even if granted
   assert.equal(
     shouldAutoEnableNotificationsOnTrigger({
       trigger: 'first_login',
-      permission: 'default',
+      permission: 'granted',
       enabled: false,
       optedOut: true,
       alreadyAutoPromptedForTrigger: false,
@@ -154,7 +155,7 @@ test('shouldAutoEnableNotificationsOnTrigger enables on first win and first logi
     false
   );
 
-  // Already enabled or denied/unsupported -> false
+  // Already enabled or denied -> false
   assert.equal(
     shouldAutoEnableNotificationsOnTrigger({
       trigger: 'first_win',
@@ -235,24 +236,30 @@ test('buildNotificationOptions sets absolute colored mood icon and monochrome ba
   assert.equal(opts.body, 'کلمه جدید آماده است');
 });
 
-test('pickRandomRageBaitNotification personalizes username, falls back for guests, rotates moods, and avoids repeating lastIndex', () => {
+test('pickRandomRageBaitNotification uses spam-safe copy, personalizes username, rotates moods, and avoids repeating lastIndex', () => {
   assert.equal(RAGE_BAIT_NOTIFICATIONS.length >= 12, true);
 
-  // Covers all 5 distinct Duolingo-style mood colors
+  // Covers all 5 distinct mood colors and contains ZERO alarmist/spam trigger keywords
   const moods = new Set(RAGE_BAIT_NOTIFICATIONS.map((item) => item.mood));
   assert.deepEqual([...moods].sort(), ['amber', 'chaos', 'fire', 'ice', 'toxic']);
+
+  for (const tpl of RAGE_BAIT_NOTIFICATIONS) {
+    const combined = `${tpl.title} ${tpl.body}`;
+    assert.equal(combined.includes('اخطار'), false, `Spam trigger word found in: ${combined}`);
+    assert.equal(combined.includes('🚨'), false, `Alarm emoji found in: ${combined}`);
+  }
 
   // Personalizes username cleanly with no leftover {name} tokens
   const pickedUser = pickRandomRageBaitNotification('امیرحسین', null, () => 0);
   assert.equal(pickedUser.index, 0);
   assert.equal(pickedUser.iconPath, '/notif-icon-fire.png');
-  assert.equal(pickedUser.title.includes('امیرحسین'), true);
+  assert.equal(`${pickedUser.title} ${pickedUser.body}`.includes('امیرحسین'), true);
   assert.equal(pickedUser.title.includes('{name}'), false);
   assert.equal(pickedUser.body.includes('{name}'), false);
 
   // Guest fallback uses رفیق
   const pickedGuest = pickRandomRageBaitNotification(null, null, () => 0);
-  assert.equal(pickedGuest.title.includes('رفیق'), true);
+  assert.equal(`${pickedGuest.title} ${pickedGuest.body}`.includes('رفیق'), true);
 
   // Avoids immediate repeat when rng hits lastIndex
   const nextPicked = pickRandomRageBaitNotification('امیرحسین', 0, () => 0);

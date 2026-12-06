@@ -69,9 +69,9 @@ try {
     $todayTehran = (new DateTimeImmutable('now', $tehranTz))->format('Y-m-d');
 
     if ($forceResend) {
-        $stmt = $pdo->query('SELECT endpoint_hash, endpoint, username, last_pushed_date FROM push_subscriptions');
+        $stmt = $pdo->query('SELECT endpoint_hash, endpoint, p256dh, auth, username, last_pushed_date FROM push_subscriptions');
     } else {
-        $stmt = $pdo->prepare('SELECT endpoint_hash, endpoint, username, last_pushed_date FROM push_subscriptions WHERE last_pushed_date IS NULL OR last_pushed_date != ?');
+        $stmt = $pdo->prepare('SELECT endpoint_hash, endpoint, p256dh, auth, username, last_pushed_date FROM push_subscriptions WHERE last_pushed_date IS NULL OR last_pushed_date != ?');
         $stmt->execute([$todayTehran]);
     }
     $subs = $stmt->fetchAll();
@@ -80,13 +80,37 @@ try {
     $markStmt = $pdo->prepare('UPDATE push_subscriptions SET last_pushed_date = ?, updated_at = ? WHERE endpoint_hash = ?');
     $delStmt = $pdo->prepare('DELETE FROM push_subscriptions WHERE endpoint_hash = ?');
 
+    $dailyTemplates = [
+        [
+            'title' => '🥦 معمای امروز کلمباز آماده است',
+            'body' => '{name}، کلمات ۴، ۵ و ۶ حرفی امروز منتشر شدند.',
+            'icon' => '/notif-icon-fire.png',
+        ],
+        [
+            'title' => 'یادآور استریک روزانه کلمباز',
+            'body' => '{name}، با حل یک کلمه استریک امروزت را حفظ کن.',
+            'icon' => '/notif-icon-amber.png',
+        ],
+        [
+            'title' => 'چالش تازه کلمباز منتظرته',
+            'body' => '{name}، ببین کلمه ۵ حرفی امروز را در چند حدس پیدا می‌کنی.',
+            'icon' => '/notif-icon-toxic.png',
+        ],
+        [
+            'title' => 'معمای جدید امروز در کلمباز',
+            'body' => '{name}، جدول امروز آماده است؛ دو دقیقه وقت بگذار و امتحانش کن.',
+            'icon' => '/notif-icon-ice.png',
+        ],
+    ];
+    $daySeed = (int)crc32($todayTehran);
+
     $sent = 0;
     $pruned = 0;
     $skipped = 0;
     $failed = 0;
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
 
-    foreach ($subs as $sub) {
+    foreach ($subs as $idx => $sub) {
         if ($onlyUnsolved && !empty($sub['username'])) {
             $userStmt->execute([$sub['username']]);
             $uRow = $userStmt->fetch();
@@ -109,7 +133,28 @@ try {
             }
         }
 
-        $res = dispatchWebPushWakeup($sub['endpoint'], $vapid, 86400);
+        $tpl = $dailyTemplates[abs($daySeed + (int)$idx) % count($dailyTemplates)];
+        $displayName = !empty($sub['username']) && trim((string)$sub['username']) !== ''
+            ? trim((string)$sub['username'])
+            : 'رفیق';
+        $payload = [
+            'title' => str_replace('{name}', $displayName, $tpl['title']),
+            'body' => str_replace('{name}', $displayName, $tpl['body']),
+            'icon' => $tpl['icon'],
+            'badge' => '/notification-badge-96.png',
+            'tag' => 'kalambaz-daily',
+            'url' => '/',
+        ];
+
+        $res = dispatchWebPushMessage(
+            (string)$sub['endpoint'],
+            $vapid,
+            $payload,
+            (string)($sub['p256dh'] ?? ''),
+            (string)($sub['auth'] ?? ''),
+            43200,
+            'kalambaz-daily'
+        );
         if ($res['ok']) {
             $markStmt->execute([$todayTehran, $nowIso, $sub['endpoint_hash']]);
             $sent++;

@@ -77,6 +77,7 @@ test('updateDailyStreak updates streak even when failing to guess the word and a
     guessDistribution: { 1: 0, 2: 1, 3: 1, 4: 2, 5: 0, 6: 0 },
     points: 20,
     starterBonusGranted: true,
+    streakFreezes: 0,
   };
 
   const updatedLost = updateDailyStreak(initialStats, '2026-10-26', false, 6);

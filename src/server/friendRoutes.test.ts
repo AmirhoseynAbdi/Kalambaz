@@ -29,7 +29,7 @@ function setupTestServer() {
     );
   `);
 
-  const pushCalls: string[] = [];
+  const pushCalls: Array<{ endpoint: string; title?: string; body?: string; topic?: string }> = [];
   const vapid = generateVapidKeyPair('mailto:test@kalambaz.ir');
   const fixedNow = new Date('2026-12-04T12:00:00Z'); // Tehran 2026-12-04
 
@@ -37,8 +37,13 @@ function setupTestServer() {
   app.use(express.json());
   registerFriendRoutes(app, db, {
     getOrCreateVapidKeys: () => vapid,
-    sendPushWakeup: async (sub) => {
-      pushCalls.push(sub.endpoint);
+    sendPushWakeup: async (sub, _vapid, _ttl, payload, topic) => {
+      pushCalls.push({
+        endpoint: sub.endpoint,
+        title: payload?.title,
+        body: payload?.body,
+        topic,
+      });
       return { ok: true, status: 201, expired: false };
     },
     getNow: () => fixedNow,
@@ -53,7 +58,8 @@ function setupTestServer() {
     username: string,
     token: string,
     completedDates: Record<string, number[]>,
-    currentStreak = 0
+    currentStreak = 0,
+    avatar?: { veggie: string; expression: string; accessory: string; backdrop: string }
   ) => {
     db.prepare(
       `INSERT INTO users (username, password_hash, session_token, stats_json, game_states_json, created_at, updated_at)
@@ -61,7 +67,7 @@ function setupTestServer() {
     ).run(
       username,
       token,
-      JSON.stringify({ currentStreak, completedDates })
+      JSON.stringify({ currentStreak, completedDates, ...(avatar ? { avatar } : {}) })
     );
   };
 
@@ -83,8 +89,9 @@ function setupTestServer() {
 test('friend routes enforce auth, search safely, manage requests, compute streaks, and dispatch nudges + push payload', async () => {
   const ctx = setupTestServer();
   try {
+    const saraAvatar = { veggie: 'carrot', expression: 'cool', accessory: 'crown', backdrop: 'plum' };
     ctx.insertUser('آرش', 'tok-arash', { '2026-12-03': [5], '2026-12-04': [5] }, 2);
-    ctx.insertUser('سارا', 'tok-sara', { '2026-12-03': [5] }, 1);
+    ctx.insertUser('سارا', 'tok-sara', { '2026-12-03': [5] }, 1, saraAvatar);
     ctx.insertUser('نیما', 'tok-nima', { '2026-12-03': [5], '2026-12-04': [4] }, 2);
 
     // Register a push subscription for سارا
@@ -106,11 +113,14 @@ test('friend routes enforce auth, search safely, manage requests, compute streak
       { headers: { Authorization: 'Bearer tok-arash' } }
     );
     assert.equal(searchRes.status, 200);
-    const searchJson = (await searchRes.json()) as { results: Array<{ username: string; relation: string; password_hash?: string }> };
+    const searchJson = (await searchRes.json()) as {
+      results: Array<{ username: string; relation: string; password_hash?: string; avatar?: typeof saraAvatar }>;
+    };
     assert.equal(searchJson.results.length, 1);
     assert.equal(searchJson.results[0].username, 'سارا');
     assert.equal(searchJson.results[0].relation, 'none');
     assert.equal(searchJson.results[0].password_hash, undefined);
+    assert.deepEqual(searchJson.results[0].avatar, saraAvatar);
 
     // 3. آرش sends friend requests to سارا and نیما
     const reqSara = await fetch(`${ctx.baseUrl}/api/friends/request`, {
@@ -158,18 +168,25 @@ test('friend routes enforce auth, search safely, manage requests, compute streak
       headers: { Authorization: 'Bearer tok-arash' },
     });
     const sumJson = (await sumRes.json()) as {
-      friends: Array<{ username: string; currentStreak: number; canNudge: boolean; bothSolvedToday: boolean }>;
+      friends: Array<{
+        username: string;
+        currentStreak: number;
+        canNudge: boolean;
+        bothSolvedToday: boolean;
+        avatar?: typeof saraAvatar;
+      }>;
     };
     assert.equal(sumJson.friends.length, 2);
     const saraRow = sumJson.friends.find((f) => f.username === 'سارا')!;
     const nimaRow = sumJson.friends.find((f) => f.username === 'نیما')!;
     assert.equal(saraRow.currentStreak, 1);
     assert.equal(saraRow.canNudge, true);
+    assert.deepEqual(saraRow.avatar, saraAvatar);
     assert.equal(nimaRow.currentStreak, 2);
     assert.equal(nimaRow.bothSolvedToday, true);
     assert.equal(nimaRow.canNudge, false);
 
-    // 7. Nudge All nudges ONLY سارا (not نیما who already solved today) and triggers Web Push
+    // 7. Nudge All nudges ONLY سارا (not نیما who already solved today) and triggers encrypted Web Push
     const nudgeRes = await fetch(`${ctx.baseUrl}/api/friends/nudge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-arash' },
@@ -178,7 +195,11 @@ test('friend routes enforce auth, search safely, manage requests, compute streak
     const nudgeJson = (await nudgeRes.json()) as { nudgedUsernames: string[]; pushSent: number };
     assert.deepEqual(nudgeJson.nudgedUsernames, ['سارا']);
     assert.equal(nudgeJson.pushSent, 1);
-    assert.deepEqual(ctx.pushCalls, [saraEndpoint]);
+    assert.equal(ctx.pushCalls.length, 1);
+    assert.equal(ctx.pushCalls[0].endpoint, saraEndpoint);
+    assert.equal(ctx.pushCalls[0].topic, 'kalambaz-nudge');
+    assert.ok(ctx.pushCalls[0].title?.includes('آرش'));
+    assert.ok(ctx.pushCalls[0].body?.includes('آرش'));
 
     // 8. Second nudge same day is deduplicated
     const nudgeAgain = await fetch(`${ctx.baseUrl}/api/friends/nudge`, {

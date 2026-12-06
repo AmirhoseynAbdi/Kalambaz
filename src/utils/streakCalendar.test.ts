@@ -149,3 +149,44 @@ test('updateDailyStreak records solved wordLength in completedDates on win only'
   const afterWin4 = updateDailyStreak(afterWin5, '2026-11-27', true, 2, 4);
   assert.deepEqual(afterWin4.completedDates, { '2026-11-27': [4, 5] });
 });
+
+test('computeWinningStreakRuns and buildPersianCalendarMonth bridge frozen dates without inflating won days', () => {
+  const completed: Record<string, (4 | 5 | 6)[]> = {
+    '2026-11-24': [5],
+    '2026-11-25': [5],
+    // 2026-11-26 missed but frozen
+    '2026-11-27': [5],
+    '2026-11-28': [5],
+  };
+  const frozenDates = ['2026-11-26'];
+
+  const { dateMeta, longestWinningStreak, totalWonDays } = computeWinningStreakRuns(
+    completed,
+    frozenDates
+  );
+  // 4 actual won days connected into 1 unbroken silver run
+  assert.equal(longestWinningStreak, 4);
+  assert.equal(totalWonDays, 4);
+  assert.equal(dateMeta['2026-11-24'].runId, dateMeta['2026-11-26'].runId);
+  assert.equal(dateMeta['2026-11-26'].runId, dateMeta['2026-11-28'].runId);
+  assert.equal(dateMeta['2026-11-26'].tier, 'silver');
+  assert.equal(dateMeta['2026-11-26'].streakLength, 4);
+
+  const azar = gregorianToJalaliParts('2026-11-27');
+  const month = buildPersianCalendarMonth(
+    azar.year,
+    azar.month,
+    '2026-11-28',
+    completed,
+    '2026-01-01',
+    {},
+    frozenDates
+  );
+  assert.equal(month.wonDaysInMonth, 4);
+  const frozenCell = month.days.find((d) => d.dateKey === '2026-11-26');
+  assert.ok(frozenCell);
+  assert.equal(frozenCell.isFrozen, true);
+  assert.equal(frozenCell.isWon, false);
+  assert.equal(frozenCell.streakLength, 4);
+});
+

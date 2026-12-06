@@ -1,6 +1,6 @@
-import { DailyGameState, PlayerStats } from '../types';
-import { getDaysDifference } from '../game/wordleLogic';
-import { GAME_LAUNCH_DATE_KEY } from '../game/dailyWordPlaylist';
+import type { DailyGameState, PlayerStats } from '../types.ts';
+import { getDaysDifference } from '../game/wordleLogic.ts';
+import { GAME_LAUNCH_DATE_KEY } from '../game/dailyWordPlaylist.ts';
 
 export const PERSIAN_MONTH_NAMES = [
   'فروردین',
@@ -71,6 +71,7 @@ export interface CalendarDayCell {
   isPlayable: boolean;
   isWon: boolean;
   wonLengths: (4 | 5 | 6)[];
+  isFrozen: boolean;
   isArchiveWon: boolean;
   archiveWonLengths: (4 | 5 | 6)[];
   streakLength: number;
@@ -270,20 +271,23 @@ export function getEffectiveCompletedDates(
  * - 30+ consecutive days   -> 'plasma'
  */
 export function computeWinningStreakRuns(
-  completedDates: Record<string, (4 | 5 | 6)[]>
+  completedDates: Record<string, (4 | 5 | 6)[]>,
+  frozenDates: string[] = []
 ): {
   dateMeta: Record<string, StreakDateMeta>;
   longestWinningStreak: number;
   totalWonDays: number;
 } {
-  const sortedDates = Object.keys(completedDates)
-    .filter((k) => ISO_DATE_RE.test(k))
-    .sort();
+  const wonSet = new Set(Object.keys(completedDates).filter((k) => ISO_DATE_RE.test(k)));
+  const validFrozenDates = (frozenDates || []).filter(
+    (d) => typeof d === 'string' && ISO_DATE_RE.test(d) && !wonSet.has(d)
+  );
+  const timelineDates = Array.from(new Set([...wonSet, ...validFrozenDates])).sort();
 
   const dateMeta: Record<string, StreakDateMeta> = {};
   let longestWinningStreak = 0;
 
-  if (sortedDates.length === 0) {
+  if (timelineDates.length === 0) {
     return { dateMeta, longestWinningStreak: 0, totalWonDays: 0 };
   }
 
@@ -291,22 +295,31 @@ export function computeWinningStreakRuns(
   let runId = 0;
 
   const commitRun = (startIdx: number, endIdx: number) => {
+    // Count only actual won days toward streak length so frozen days preserve without inflating
+    let wonCount = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      if (wonSet.has(timelineDates[i])) {
+        wonCount += 1;
+      }
+    }
+    if (wonCount === 0) return;
+
     runId += 1;
-    const len = endIdx - startIdx + 1;
-    if (len > longestWinningStreak) longestWinningStreak = len;
-    const tier = getStreakTier(len);
+    if (wonCount > longestWinningStreak) longestWinningStreak = wonCount;
+    const tier = getStreakTier(wonCount);
+    const spanLen = endIdx - startIdx + 1;
 
     for (let i = startIdx; i <= endIdx; i++) {
       const position: StreakPosition =
-        len === 1
+        spanLen === 1
           ? 'single'
           : i === startIdx
           ? 'start'
           : i === endIdx
           ? 'end'
           : 'middle';
-      dateMeta[sortedDates[i]] = {
-        streakLength: len,
+      dateMeta[timelineDates[i]] = {
+        streakLength: wonCount,
         position,
         tier,
         runId,
@@ -314,19 +327,19 @@ export function computeWinningStreakRuns(
     }
   };
 
-  for (let i = 1; i < sortedDates.length; i++) {
-    const diff = getDaysDifference(sortedDates[i - 1], sortedDates[i]);
+  for (let i = 1; i < timelineDates.length; i++) {
+    const diff = getDaysDifference(timelineDates[i - 1], timelineDates[i]);
     if (diff !== 1) {
       commitRun(runStartIdx, i - 1);
       runStartIdx = i;
     }
   }
-  commitRun(runStartIdx, sortedDates.length - 1);
+  commitRun(runStartIdx, timelineDates.length - 1);
 
   return {
     dateMeta,
     longestWinningStreak,
-    totalWonDays: sortedDates.length,
+    totalWonDays: wonSet.size,
   };
 }
 
@@ -339,9 +352,13 @@ export function buildPersianCalendarMonth(
   todayDateKey: string,
   completedDates: Record<string, (4 | 5 | 6)[]>,
   launchDateKey: string = GAME_LAUNCH_DATE_KEY,
-  archiveCompletedDates: Record<string, (4 | 5 | 6)[]> = {}
+  archiveCompletedDates: Record<string, (4 | 5 | 6)[]> = {},
+  frozenDates: string[] = []
 ): PersianCalendarMonthData {
-  const { dateMeta } = computeWinningStreakRuns(completedDates);
+  const { dateMeta } = computeWinningStreakRuns(completedDates, frozenDates);
+  const frozenSet = new Set(
+    (frozenDates || []).filter((d) => typeof d === 'string' && ISO_DATE_RE.test(d))
+  );
   const startGreg = findGregorianStartOfJalaliMonth(jYear, jMonth);
   const leadingEmptyCells = getIranianWeekdayIndex(startGreg);
 
@@ -359,12 +376,13 @@ export function buildPersianCalendarMonth(
     const weekdayIndex = getIranianWeekdayIndex(cursor);
     const isWon = cursor in completedDates;
     const wonLengths = isWon ? completedDates[cursor] : [];
+    const isFrozen = !isWon && frozenSet.has(cursor);
     const archiveWonLengths =
       cursor in archiveCompletedDates && Array.isArray(archiveCompletedDates[cursor])
         ? archiveCompletedDates[cursor]
         : [];
     const isArchiveWon = !isWon && archiveWonLengths.length > 0;
-    const meta = isWon ? dateMeta[cursor] : undefined;
+    const meta = isWon || isFrozen ? dateMeta[cursor] : undefined;
 
     if (isWon) {
       wonDaysInMonth += 1;
@@ -401,6 +419,7 @@ export function buildPersianCalendarMonth(
       isPlayable: !isFuture && !isBeforeLaunch,
       isWon,
       wonLengths,
+      isFrozen,
       isArchiveWon,
       archiveWonLengths,
       streakLength: meta?.streakLength || 0,

@@ -1,9 +1,17 @@
 import React, { useState } from 'react';
-import { X, Sparkles, CheckCircle2, ZoomIn, Calendar, Layers } from 'lucide-react';
+import { X, CheckCircle2, ZoomIn, Calendar, Layers } from 'lucide-react';
 import {
   UpdateAnnouncementRecord,
   isSafeUpdateImageUrl,
 } from '../../utils/updateAnnouncement';
+import { VeggieAvatar } from '../VeggieAvatar';
+import type { VeggieAvatarConfig } from '../../types';
+
+const PATCH_HERO_AVATARS: readonly VeggieAvatarConfig[] = [
+  { veggie: 'broccoli', expression: 'cool', accessory: 'crown', backdrop: 'mint' },
+  { veggie: 'avocado', expression: 'wink', accessory: 'chef', backdrop: 'lavender' },
+  { veggie: 'carrot', expression: 'cheeky', accessory: 'glasses', backdrop: 'peach' },
+];
 
 interface UpdateNotesModalProps {
   isOpen: boolean;
@@ -66,16 +74,19 @@ export const UpdateNotesModal: React.FC<UpdateNotesModalProps> = ({
             <X className="w-5 h-5" />
           </button>
 
-          <div className="flex items-center gap-2 mb-2.5 pl-9">
-            <span
-              className={`inline-flex items-center justify-center w-9 h-9 rounded-2xl shrink-0 ${
-                darkMode
-                  ? 'bg-[#16422b] text-[#4ade80]'
-                  : 'bg-[#dcfce7] text-[#15803d]'
-              }`}
-            >
-              <Sparkles className="w-5 h-5" />
-            </span>
+          <div className="flex items-center gap-3 mb-2.5 pl-9">
+            <div className="flex items-center -space-x-2 space-x-reverse shrink-0" aria-hidden="true">
+              {PATCH_HERO_AVATARS.map((cfg, i) => (
+                <div
+                  key={cfg.veggie}
+                  className={`rounded-xl ring-2 ${
+                    darkMode ? 'ring-[#2b1f4a]' : 'ring-[#eefaf2]'
+                  } ${i === 1 ? 'z-20 scale-105' : 'z-10'}`}
+                >
+                  <VeggieAvatar config={cfg} size={34} />
+                </div>
+              ))}
+            </div>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-extrabold">
               <span
                 className={`inline-flex items-center gap-1 ${

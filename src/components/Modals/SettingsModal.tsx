@@ -26,6 +26,7 @@ interface SettingsModalProps {
   notificationPermission?: NotificationPermissionState;
   notificationsEnabled?: boolean;
   onToggleNotifications?: () => void;
+  onSendTestNotification?: () => void;
   isInstallable?: boolean;
   isInstalled?: boolean;
   onInstallApp?: () => void;
@@ -41,6 +42,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   notificationPermission = 'default',
   notificationsEnabled = false,
   onToggleNotifications,
+  onSendTestNotification,
   isInstallable = false,
   isInstalled = false,
   onInstallApp,
@@ -273,47 +275,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Daily Notifications Toggle */}
           {onToggleNotifications && (
             <div
-              className={`flex items-center justify-between p-3 rounded-xl ${
+              className={`p-3 rounded-xl space-y-2.5 ${
                 darkMode ? 'bg-[#171126]' : 'bg-[#eefaf2]'
               }`}
             >
-              <div className="space-y-0.5 max-w-[78%]">
-                <span className="block text-sm font-extrabold flex items-center gap-1.5">
-                  {isNotifActive ? (
-                    <Bell
-                      className={`w-4 h-4 ${
-                        darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
-                      }`}
-                    />
-                  ) : (
-                    <BellOff className="w-4 h-4 opacity-70" />
-                  )}
-                  اعلان روزانه کلمه جدید
-                </span>
-                <p
-                  className={`text-[11px] font-medium ${
-                    darkMode ? 'text-[#d8c7f0]' : 'text-[#166534]'
+              <div className="flex items-center justify-between gap-2">
+                <div className="space-y-0.5 max-w-[78%]">
+                  <span className="block text-sm font-extrabold flex items-center gap-1.5">
+                    {isNotifActive ? (
+                      <Bell
+                        className={`w-4 h-4 ${
+                          darkMode ? 'text-[#86efac]' : 'text-[#6b21a8]'
+                        }`}
+                      />
+                    ) : (
+                      <BellOff className="w-4 h-4 opacity-70" />
+                    )}
+                    اعلان روزانه کلمه جدید
+                  </span>
+                  <p
+                    className={`text-[11px] font-medium ${
+                      darkMode ? 'text-[#d8c7f0]' : 'text-[#166534]'
+                    }`}
+                  >
+                    {getNotificationStatusLabel(notificationPermission, notificationsEnabled)}
+                  </p>
+                </div>
+
+                <button
+                  role="switch"
+                  aria-label="اعلان روزانه کلمه جدید"
+                  aria-checked={isNotifActive}
+                  onClick={onToggleNotifications}
+                  className={`w-11 h-6 rounded-full transition-colors relative p-0.5 focus:outline-hidden cursor-pointer shrink-0 ${
+                    isNotifActive ? onTrackClass : offTrackClass
                   }`}
                 >
-                  {getNotificationStatusLabel(notificationPermission, notificationsEnabled)}
-                </p>
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white shadow-sm transform transition-transform ${
+                      isNotifActive ? '-translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
 
-              <button
-                role="switch"
-                aria-label="اعلان روزانه کلمه جدید"
-                aria-checked={isNotifActive}
-                onClick={onToggleNotifications}
-                className={`w-11 h-6 rounded-full transition-colors relative p-0.5 focus:outline-hidden cursor-pointer shrink-0 ${
-                  isNotifActive ? onTrackClass : offTrackClass
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow-sm transform transition-transform ${
-                    isNotifActive ? '-translate-x-5' : 'translate-x-0'
+              {isNotifActive && onSendTestNotification && (
+                <button
+                  type="button"
+                  data-testid="settings-test-push-btn"
+                  onClick={onSendTestNotification}
+                  className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-extrabold transition-colors active:scale-98 flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    darkMode
+                      ? 'bg-[#2a1f45] hover:bg-[#38295c] text-[#86efac]'
+                      : 'bg-[#dcfce7] hover:bg-[#bbf7d0] text-[#14532d]'
                   }`}
-                />
-              </button>
+                >
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                  <span>تست اعلان پس‌زمینه از سرور</span>
+                </button>
+              )}
             </div>
           )}
 

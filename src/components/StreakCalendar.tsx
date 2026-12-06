@@ -10,6 +10,7 @@ import {
   Zap,
   Play,
   RotateCcw,
+  Snowflake,
 } from 'lucide-react';
 import { DailyGameState, PlayerStats } from '../types';
 import { getTodayDateString } from '../game/wordleLogic';
@@ -100,9 +101,14 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
     [stats, gameStates]
   );
 
+  const frozenDates = useMemo(
+    () => (Array.isArray(stats.frozenDates) ? stats.frozenDates : []),
+    [stats.frozenDates]
+  );
+
   const { longestWinningStreak } = useMemo(
-    () => computeWinningStreakRuns(completedDates),
-    [completedDates]
+    () => computeWinningStreakRuns(completedDates, frozenDates),
+    [completedDates, frozenDates]
   );
 
   const longestTier = getStreakTier(longestWinningStreak);
@@ -115,9 +121,17 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
         todayDateKey,
         completedDates,
         GAME_LAUNCH_DATE_KEY,
-        stats.archiveCompletedDates || {}
+        stats.archiveCompletedDates || {},
+        frozenDates
       ),
-    [viewMonth.year, viewMonth.month, todayDateKey, completedDates, stats.archiveCompletedDates]
+    [
+      viewMonth.year,
+      viewMonth.month,
+      todayDateKey,
+      completedDates,
+      stats.archiveCompletedDates,
+      frozenDates,
+    ]
   );
 
   const isViewingCurrentMonth =
@@ -195,6 +209,12 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
       return `bg-[#15803d] text-white font-extrabold ${selectedRing}`;
     }
 
+    if (cell.isFrozen) {
+      return darkMode
+        ? `bg-[#0c4a6e] text-[#e0f2fe] font-extrabold ring-1 ring-[#38bdf8]/65 hover:bg-[#075985] cursor-pointer ${selectedRing}`
+        : `bg-[#e0f2fe] text-[#0c4a6e] font-extrabold ring-1 ring-[#0284c7]/45 hover:bg-[#bae6fd] cursor-pointer ${selectedRing}`;
+    }
+
     if (cell.isArchiveWon) {
       return darkMode
         ? `bg-[#3b2266] text-[#e9d5ff] font-extrabold hover:bg-[#4b2d80] cursor-pointer ${selectedRing}`
@@ -219,6 +239,11 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
   };
 
   const getDetailBarClass = (cell: CalendarDayCell) => {
+    if (cell.isFrozen) {
+      return darkMode
+        ? 'bg-[#0c4a6e]/85 text-[#e0f2fe]'
+        : 'bg-[#e0f2fe] text-[#0c4a6e]';
+    }
     if (!cell.isWon) {
       return darkMode
         ? 'bg-[#251b3d] text-[#d8c8ff]'
@@ -380,7 +405,11 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
 
         {monthData.days.map((cell) => {
           const isSelected = selectedDayKey === cell.dateKey;
-          const ribbonBg = cell.isWon ? RIBBON_BY_TIER[cell.streakTier] : '';
+          const ribbonBg = cell.isWon
+            ? RIBBON_BY_TIER[cell.streakTier]
+            : cell.isFrozen
+            ? 'bg-[#38bdf8]/40'
+            : '';
           const isLightSurface =
             cell.streakTier === 'silver' ||
             cell.streakTier === 'gold' ||
@@ -412,6 +441,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 onClick={() => setSelectedDayKey(cell.dateKey)}
                 data-date={cell.dateKey}
                 data-won={cell.isWon ? 'true' : 'false'}
+                data-frozen={cell.isFrozen ? 'true' : 'false'}
                 data-archive-won={cell.isArchiveWon ? 'true' : 'false'}
                 data-playable={cell.isPlayable ? 'true' : 'false'}
                 data-streak-tier={cell.streakTier}
@@ -420,6 +450,8 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                     ? ' - پیش از شروع کلمباز'
                     : cell.isWon
                     ? ` - تکمیل شده (استریک ${getStreakTierLabelFa(cell.streakTier)} ${cell.streakLength.toLocaleString('fa-IR')} روزه)`
+                    : cell.isFrozen
+                    ? ' - محافظت‌شده با فریز استریک'
                     : cell.isArchiveWon
                     ? ' - حل‌شده در آرشیو'
                     : cell.isPlayable
@@ -456,6 +488,14 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
                     )}
                   </div>
+                ) : cell.isFrozen ? (
+                  <div className="flex items-center justify-center mt-0.5 h-2">
+                    <Snowflake
+                      className={`w-2.5 h-2.5 ${
+                        darkMode ? 'text-[#7dd3fc]' : 'text-[#0284c7]'
+                      }`}
+                    />
+                  </div>
                 ) : cell.isArchiveWon ? (
                   <div className="flex items-center justify-center gap-0.5 mt-0.5 h-2">
                     {cell.archiveWonLengths.map((len) => (
@@ -468,7 +508,7 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 ) : null}
 
                 {/* Today subtle indicator dot when not yet won */}
-                {!cell.isWon && cell.isToday && (
+                {!cell.isWon && !cell.isFrozen && cell.isToday && (
                   <span
                     className={`w-1 h-1 rounded-full mt-0.5 ${
                       darkMode ? 'bg-[#c084fc]' : 'bg-[#6b21a8]'
@@ -499,6 +539,8 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 ) : (
                   'معمای روزانه حل شد ✓'
                 )
+              ) : selectedDayCell.isFrozen ? (
+                'محافظت‌شده با فریز استریک ❄️'
               ) : selectedDayCell.isArchiveWon ? (
                 <>
                   آرشیو حل‌شده ({selectedDayCell.archiveWonLengths.map((l) => `${l.toLocaleString('fa-IR')} حرفی`).join('، ')})
@@ -518,7 +560,20 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
                 </span>
               </div>
             )}
-            {selectedDayCell.isArchiveWon && (
+            {selectedDayCell.isFrozen && (
+              <div className="inline-flex items-center gap-1 font-extrabold text-[10px] opacity-90 mt-0.5">
+                <Snowflake className="w-3 h-3 shrink-0" />
+                <span>
+                  استریک شما حفظ شد
+                  {selectedDayCell.isArchiveWon
+                    ? ` · آرشیو حل‌شده (${selectedDayCell.archiveWonLengths
+                        .map((l) => `${l.toLocaleString('fa-IR')} حرفی`)
+                        .join('، ')})`
+                    : ''}
+                </span>
+              </div>
+            )}
+            {!selectedDayCell.isFrozen && selectedDayCell.isArchiveWon && (
               <div className="text-[10px] font-bold opacity-80 mt-0.5">
                 بازی آرشیو تأثیری روی استریک روزانه ندارد
               </div>
@@ -595,6 +650,10 @@ export const StreakCalendar: React.FC<StreakCalendarProps> = ({
             </span>
           </span>
         ))}
+        <span className="inline-flex items-center gap-1">
+          <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-br from-[#bae6fd] via-[#38bdf8] to-[#0284c7]" />
+          <span>فریز</span>
+        </span>
       </div>
     </div>
   );

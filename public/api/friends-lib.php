@@ -135,6 +135,38 @@ function friendsGetPersonalStreak(array $userRow): int {
     return is_array($stats) ? max(0, (int)($stats['currentStreak'] ?? 0)) : 0;
 }
 
+function friendsExtractAvatar(array $userRow): ?array {
+    $stats = json_decode((string)($userRow['stats_json'] ?? '{}'), true);
+    if (!is_array($stats) || !isset($stats['avatar']) || !is_array($stats['avatar'])) {
+        return null;
+    }
+    $av = $stats['avatar'];
+    $validVeggies = ['broccoli', 'carrot', 'eggplant', 'tomato', 'corn', 'chili', 'avocado', 'radish'];
+    $validExpressions = ['happy', 'cool', 'wink', 'sleepy', 'surprised', 'cheeky'];
+    $validAccessories = ['none', 'crown', 'beanie', 'glasses', 'bow', 'chef', 'sprout'];
+    $validBackdrops = ['mint', 'lavender', 'peach', 'sky', 'butter', 'rose', 'plum', 'forest'];
+
+    $v = is_string($av['veggie'] ?? null) ? $av['veggie'] : '';
+    $e = is_string($av['expression'] ?? null) ? $av['expression'] : '';
+    $a = is_string($av['accessory'] ?? null) ? $av['accessory'] : '';
+    $b = is_string($av['backdrop'] ?? null) ? $av['backdrop'] : '';
+
+    if (
+        in_array($v, $validVeggies, true) &&
+        in_array($e, $validExpressions, true) &&
+        in_array($a, $validAccessories, true) &&
+        in_array($b, $validBackdrops, true)
+    ) {
+        return [
+            'veggie' => $v,
+            'expression' => $e,
+            'accessory' => $a,
+            'backdrop' => $b,
+        ];
+    }
+    return null;
+}
+
 function friendsComputeStreak(
     array $myDates,
     array $friendDates,
@@ -192,21 +224,21 @@ function friendsBuildNudgeCopy(string $sender, int $streakCount): array {
 
     if ($streakCount >= 3) {
         return [
-            'title' => "🔥 تلنگر از طرف {$clean}!",
-            'body' => "«{$clean}» منتظرته تا استریک {$daysFa} روزه‌تون تو کلمباز نپره! بیا کلمه امروز رو حل کن 🥦",
+            'title' => "🔥 تلنگر از طرف {$clean}",
+            'body' => "«{$clean}» منتظرته تا استریک {$daysFa} روزه‌تون در کلمباز ادامه پیدا کنه! کلمه امروز آماده است 🥦",
             'iconPath' => '/notif-icon-fire.png',
         ];
     }
     if ($streakCount >= 1) {
         return [
-            'title' => "⚡ {$clean} بهت تلنگر زد!",
-            'body' => "استریک {$daysFa} روزه‌تون با «{$clean}» در خطره! یه کلمه حل کن تا حفظ بشه.",
+            'title' => "✨ {$clean} بهت یادآوری کرد",
+            'body' => "با حل یک کلمه امروز، استریک {$daysFa} روزه مشترکتون با «{$clean}» حفظ می‌شود.",
             'iconPath' => '/notif-icon-amber.png',
         ];
     }
     return [
-        'title' => "👋 تلنگر کلمبازی از {$clean}!",
-        'body' => "«{$clean}» امروز معمای کلمباز رو بازی کرده و منتظرته استریک مشترکتون رو شروع کنید 🥦",
+        'title' => "👋 دعوت کلمبازی از {$clean}",
+        'body' => "«{$clean}» امروز معمای کلمباز را حل کرد و منتظرته استریک مشترکتون را شروع کنید 🥦",
         'iconPath' => '/notif-icon-toxic.png',
     ];
 }
@@ -266,6 +298,7 @@ function friendsBuildSummary(PDO $pdo, array $meRow, string $todayKey, string $n
         if (!isset($otherMap[$otherName])) continue;
         $otherUser = $otherMap[$otherName];
         $personalStreak = friendsGetPersonalStreak($otherUser);
+        $friendAvatar = friendsExtractAvatar($otherUser);
 
         if ($rel['status'] === 'pending') {
             $item = [
@@ -273,6 +306,9 @@ function friendsBuildSummary(PDO $pdo, array $meRow, string $todayKey, string $n
                 'currentStreak' => $personalStreak,
                 'createdAt' => (string)$rel['created_at'],
             ];
+            if ($friendAvatar !== null) {
+                $item['avatar'] = $friendAvatar;
+            }
             if ($rel['requester_username'] === $me) {
                 $outgoing[] = $item;
             } else {
@@ -291,7 +327,7 @@ function friendsBuildSummary(PDO $pdo, array $meRow, string $todayKey, string $n
             $updBest->execute([$computed['bestStreak'], $nowIso, $rel['user_low'], $rel['user_high']]);
         }
 
-        $friends[] = [
+        $entry = [
             'username' => $otherName,
             'friendPersonalStreak' => $personalStreak,
             'currentStreak' => $computed['currentStreak'],
@@ -305,6 +341,10 @@ function friendsBuildSummary(PDO $pdo, array $meRow, string $todayKey, string $n
             'canNudge' => $computed['canNudge'],
             'sinceDate' => $sinceDate,
         ];
+        if ($friendAvatar !== null) {
+            $entry['avatar'] = $friendAvatar;
+        }
+        $friends[] = $entry;
     }
 
     usort($friends, function (array $a, array $b): int {
@@ -414,11 +454,16 @@ function handleFriendRoutesPhp(PDO $pdo, string $engine, string $route, string $
 
         $results = [];
         foreach ($matched as $u) {
-            $results[] = [
+            $row = [
                 'username' => (string)$u['username'],
                 'currentStreak' => friendsGetPersonalStreak($u),
                 'relation' => $relMap[$u['username']] ?? 'none',
             ];
+            $av = friendsExtractAvatar($u);
+            if ($av !== null) {
+                $row['avatar'] = $av;
+            }
+            $results[] = $row;
         }
         sendJson(200, ['results' => $results]);
     }
@@ -558,7 +603,7 @@ function handleFriendRoutesPhp(PDO $pdo, string $engine, string $route, string $
             ? 'INSERT IGNORE INTO friend_nudges (from_username, to_username, date_key, title, message, icon_path, created_at, delivered_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)'
             : 'INSERT OR IGNORE INTO friend_nudges (from_username, to_username, date_key, title, message, icon_path, created_at, delivered_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)';
         $insStmt = $pdo->prepare($insertSql);
-        $subsStmt = $pdo->prepare('SELECT endpoint_hash, endpoint FROM push_subscriptions WHERE username = ?');
+        $subsStmt = $pdo->prepare('SELECT endpoint_hash, endpoint, p256dh, auth FROM push_subscriptions WHERE username = ?');
         $delSubStmt = $pdo->prepare('DELETE FROM push_subscriptions WHERE endpoint_hash = ?');
 
         $vapid = null;
@@ -608,9 +653,25 @@ function handleFriendRoutesPhp(PDO $pdo, string $engine, string $route, string $
                     }
                 }
                 if (is_array($vapid)) {
+                    $pushPayload = [
+                        'title' => $copy['title'],
+                        'body' => $copy['body'],
+                        'icon' => $copy['iconPath'],
+                        'badge' => '/notification-badge-96.png',
+                        'tag' => 'kalambaz-friend-nudge',
+                        'url' => '/',
+                    ];
                     foreach ($subs as $sub) {
                         try {
-                            $pRes = dispatchWebPushWakeup((string)$sub['endpoint'], $vapid, 43200);
+                            $pRes = dispatchWebPushMessage(
+                                (string)$sub['endpoint'],
+                                $vapid,
+                                $pushPayload,
+                                (string)($sub['p256dh'] ?? ''),
+                                (string)($sub['auth'] ?? ''),
+                                43200,
+                                'kalambaz-nudge'
+                            );
                             if (!empty($pRes['ok'])) {
                                 $pushSent++;
                             } elseif (!empty($pRes['expired'])) {

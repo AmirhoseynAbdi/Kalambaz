@@ -15,6 +15,7 @@ import {
   Trash2,
   Image as ImageIcon,
   Power,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AdminPushStats,
@@ -658,6 +659,37 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
                   : 'Edit Patch Notes & Photos'}
             </span>
           </button>
+
+          {updateDraft.triggerId !== DEFAULT_UPDATE_ANNOUNCEMENT.triggerId && (
+            <button
+              type="button"
+              disabled={updateBusy}
+              onClick={() => {
+                setUpdateDraft({
+                  ...DEFAULT_UPDATE_ANNOUNCEMENT,
+                  enabled: updateDraft.enabled,
+                });
+                onNotify(
+                  lang === 'fa'
+                    ? `قالب آماده ${DEFAULT_UPDATE_ANNOUNCEMENT.version} (آواتار و فریز استریک) بارگذاری شد. برای ذخیره یا انتشار اقدام کنید.`
+                    : `Loaded ${DEFAULT_UPDATE_ANNOUNCEMENT.version} template. Save or Trigger when ready.`
+                );
+              }}
+              data-testid="admin-load-default-update-btn"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                darkMode
+                  ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-300'
+                  : 'bg-sky-100 hover:bg-sky-200 text-sky-800'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'fa'
+                  ? `بارگذاری قالب ${DEFAULT_UPDATE_ANNOUNCEMENT.version}`
+                  : `Load ${DEFAULT_UPDATE_ANNOUNCEMENT.version} Template`}
+              </span>
+            </button>
+          )}
 
           {updateDraft.enabled && (
             <button

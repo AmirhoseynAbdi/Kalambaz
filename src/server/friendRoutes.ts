@@ -7,14 +7,16 @@ import {
   extractUserCompletedDateSet,
   getTehranTodayKey,
   sortFriendStreaks,
-} from '../utils/friendStreaks';
+} from '../utils/friendStreaks.ts';
 import {
   type PushSubscriptionRecord,
   type VapidKeyPair,
+  type WebPushPayload,
   sendWebPushWakeup,
   sha256Hex,
   validatePushEndpoint,
-} from './webPush';
+} from './webPush.ts';
+import { extractStoredVeggieAvatar } from '../utils/veggieAvatar.ts';
 import type {
   FriendRequestItem,
   FriendSearchResult,
@@ -22,14 +24,17 @@ import type {
   FriendshipRelation,
   FriendsSummaryResponse,
   IncomingNudgeItem,
-} from '../types';
+  VeggieAvatarConfig,
+} from '../types.ts';
 
 export interface FriendRoutesDeps {
   getOrCreateVapidKeys: () => VapidKeyPair;
   sendPushWakeup?: (
     sub: PushSubscriptionRecord,
     vapid: VapidKeyPair,
-    ttlSeconds?: number
+    ttlSeconds?: number,
+    payload?: WebPushPayload | null,
+    topic?: string
   ) => Promise<{ ok: boolean; status: number; expired: boolean }>;
   getNow?: () => Date;
 }
@@ -99,6 +104,11 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 function getUserPersonalStreak(row: DbUserMinimalRow): number {
   const stats = parseJsonSafe<{ currentStreak?: number }>(row.stats_json, {});
   return Math.max(0, Math.floor(Number(stats.currentStreak) || 0));
+}
+
+function getUserAvatar(row: DbUserMinimalRow): VeggieAvatarConfig | undefined {
+  const stats = parseJsonSafe<{ avatar?: unknown }>(row.stats_json, {});
+  return extractStoredVeggieAvatar(stats.avatar);
 }
 
 function getUserDateSet(row: DbUserMinimalRow): Set<string> {
@@ -178,12 +188,14 @@ function buildFriendsSummaryForUser(
     if (!otherUser) continue;
 
     const friendPersonalStreak = getUserPersonalStreak(otherUser);
+    const friendAvatar = getUserAvatar(otherUser);
 
     if (rel.status === 'pending') {
       const reqItem: FriendRequestItem = {
         username: otherName,
         currentStreak: friendPersonalStreak,
         createdAt: rel.created_at,
+        ...(friendAvatar ? { avatar: friendAvatar } : {}),
       };
       if (rel.requester_username === me) {
         outgoingRequests.push(reqItem);
@@ -221,6 +233,7 @@ function buildFriendsSummaryForUser(
       nudgedToday: nudgedSet.has(otherName),
       canNudge: computed.canNudge,
       sinceDate,
+      ...(friendAvatar ? { avatar: friendAvatar } : {}),
     });
   }
 
@@ -344,11 +357,15 @@ export function registerFriendRoutes(
         }
       }
 
-      const results: FriendSearchResult[] = matchedUsers.map((u) => ({
-        username: u.username,
-        currentStreak: getUserPersonalStreak(u),
-        relation: relationMap.get(u.username) || 'none',
-      }));
+      const results: FriendSearchResult[] = matchedUsers.map((u) => {
+        const avatar = getUserAvatar(u);
+        return {
+          username: u.username,
+          currentStreak: getUserPersonalStreak(u),
+          relation: relationMap.get(u.username) || 'none',
+          ...(avatar ? { avatar } : {}),
+        };
+      });
 
       res.json({ results });
     } catch (err) {
@@ -610,9 +627,17 @@ export function registerFriendRoutes(
             }
           }
           if (vapid) {
+            const pushPayload: WebPushPayload = {
+              title: copy.title,
+              body: copy.body,
+              icon: copy.iconPath,
+              badge: '/notification-badge-96.png',
+              tag: 'kalambaz-friend-nudge',
+              url: '/',
+            };
             for (const sub of subs) {
               try {
-                const pushRes = await sendPush(sub, vapid, 43200);
+                const pushRes = await sendPush(sub, vapid, 43200, pushPayload, 'kalambaz-nudge');
                 if (pushRes.ok) {
                   pushSent += 1;
                 } else if (pushRes.expired) {

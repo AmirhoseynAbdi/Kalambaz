@@ -14,7 +14,9 @@ import {
   AppSettings,
   DailyGameState,
   FriendsSummaryResponse,
+  VeggieAvatarConfig,
 } from './types';
+import { sanitizeVeggieAvatar } from './utils/veggieAvatar';
 import {
   normalizePersian,
   evaluateGuess,
@@ -30,6 +32,12 @@ import {
   applyGreenHint,
   ensureStarterBonus,
 } from './game/wordleLogic';
+import {
+  MAX_STREAK_FREEZES,
+  STREAK_FREEZE_COST,
+  reconcileStreakWithFreezes,
+  purchaseStreakFreeze,
+} from './utils/streakFreeze';
 import {
   playKeySound,
   playFlipSound,
@@ -77,6 +85,7 @@ import {
   requestAndEnableNotifications,
   autoEnableNotificationsOnMilestone,
   showDailyRageBaitNotification,
+  sendServerTestPush,
   syncNotificationProfileToSw,
   unsubscribeFromWebPush,
   syncExistingPushSubscription,
@@ -104,6 +113,8 @@ const INITIAL_STATS: PlayerStats = {
   starterBonusGranted: true,
   lastPlayedDate: '',
   guessDistribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+  streakFreezes: MAX_STREAK_FREEZES,
+  frozenDates: [],
 };
 
 const INITIAL_SETTINGS: AppSettings = {
@@ -448,7 +459,8 @@ export default function App() {
     void syncNotificationProfileToSw(currentAccount?.username || null);
   }, [currentAccount?.username]);
 
-  // Trigger a daily browser/PWA reminder notification when enabled and a new day's puzzle is unsolved
+  // Only fire a local fallback notification when the page is NOT currently visible
+  // (real background reminders are delivered by encrypted server Web Push)
   useEffect(() => {
     const checkAndNotify = () => {
       const currentPerm = getBrowserNotificationPermission();
@@ -457,6 +469,8 @@ export default function App() {
       const hasUnsolved = ([4, 5, 6] as const).some(
         (len) => gameStates[len]?.status !== 'won'
       );
+      const isPageVisible =
+        typeof document !== 'undefined' ? document.visibilityState === 'visible' : true;
       if (
         shouldTriggerDailyNotification({
           enabled: notificationsEnabled,
@@ -464,6 +478,7 @@ export default function App() {
           todayDateKey: latestDateKey,
           lastNotifiedDateKey: getLastNotifiedDate(),
           hasUnsolvedPuzzleToday: hasUnsolved,
+          isPageVisible,
         })
       ) {
         markDateNotified(latestDateKey);
@@ -476,37 +491,91 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [notificationsEnabled, gameStates, currentAccount?.username]);
 
-  // Apply account data to local states
+  // Apply account data to local states (including automatic streak freeze reconciliation & 20-day refills)
   const applyAccountState = useCallback(
     (account: UserAccount) => {
-      setCurrentAccount(account);
-      try {
-        localStorage.setItem('kalabaz_current_user', account.username);
-        const accountsRaw = localStorage.getItem('kalabaz_accounts');
-        const accounts = accountsRaw ? JSON.parse(accountsRaw) : {};
-        accounts[account.username] = account;
-        localStorage.setItem('kalabaz_accounts', JSON.stringify(accounts));
-      } catch {}
+      let effectiveAccount = account;
 
       if (account.stats) {
-        const normalizedStats = ensureStarterBonus({
+        const baseNormalized = ensureStarterBonus({
           ...INITIAL_STATS,
           ...account.stats,
           points: Number(account.stats.points) || 0,
           starterBonusGranted: Boolean(account.stats.starterBonusGranted),
         });
+        const reconciled = reconcileStreakWithFreezes(baseNormalized, todayStr);
+        const normalizedStats = reconciled.stats;
+
+        effectiveAccount = {
+          ...account,
+          stats: normalizedStats,
+        };
+
         setStats(normalizedStats);
         try {
           localStorage.setItem('kalabaz_stats', JSON.stringify(normalizedStats));
         } catch {}
+
+        if (
+          reconciled.freezesConsumed > 0 ||
+          reconciled.refilledCount > 0 ||
+          reconciled.streakBroken
+        ) {
+          void apiSyncUserData(normalizedStats, account.gameStates || {}).catch(() => {});
+          if (reconciled.freezesConsumed > 0) {
+            showToast(
+              `❄️ ${reconciled.freezesConsumed.toLocaleString('fa-IR')} فریز استریک از استریک ${normalizedStats.currentStreak.toLocaleString('fa-IR')} روزه شما محافظت کرد!`
+            );
+          } else if (reconciled.refilledCount > 0) {
+            showToast(
+              `❄️ ${reconciled.refilledCount.toLocaleString('fa-IR')} فریز استریک رایگان شارژ شد!`
+            );
+          }
+        }
       }
 
+      setCurrentAccount(effectiveAccount);
+      try {
+        localStorage.setItem('kalabaz_current_user', effectiveAccount.username);
+        const accountsRaw = localStorage.getItem('kalabaz_accounts');
+        const accounts = accountsRaw ? JSON.parse(accountsRaw) : {};
+        accounts[effectiveAccount.username] = effectiveAccount;
+        localStorage.setItem('kalabaz_accounts', JSON.stringify(accounts));
+      } catch {}
+
       if (activeDateKeyRef.current === todayStr) {
-        setGameStates(buildGameStatesForDate(todayStr, account.gameStates, settings.hardMode));
+        setGameStates(
+          buildGameStatesForDate(todayStr, effectiveAccount.gameStates, settings.hardMode)
+        );
       }
     },
-    [todayStr, buildGameStatesForDate, settings.hardMode]
+    [todayStr, buildGameStatesForDate, settings.hardMode, showToast]
   );
+
+  // Reconcile guest local streak freezes & 20-day auto-refills once on mount
+  const guestFreezeReconciledRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (guestFreezeReconciledRef.current || currentAccount) return;
+    guestFreezeReconciledRef.current = true;
+    const reconciled = reconcileStreakWithFreezes(stats, todayStr);
+    if (
+      reconciled.freezesConsumed > 0 ||
+      reconciled.refilledCount > 0 ||
+      reconciled.streakBroken
+    ) {
+      setStats(reconciled.stats);
+      if (reconciled.freezesConsumed > 0) {
+        showToast(
+          `❄️ ${reconciled.freezesConsumed.toLocaleString('fa-IR')} فریز استریک از استریک ${reconciled.stats.currentStreak.toLocaleString('fa-IR')} روزه شما محافظت کرد!`
+        );
+      } else if (reconciled.refilledCount > 0) {
+        showToast(
+          `❄️ ${reconciled.refilledCount.toLocaleString('fa-IR')} فریز استریک رایگان شارژ شد!`
+        );
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayStr]);
 
   // On initial load, fetch latest profile from SQLite/MySQL server if a session token exists
   useEffect(() => {
@@ -677,6 +746,67 @@ export default function App() {
     [currentAccount, showToast]
   );
 
+  // Resolved cartoon vegetable avatar for the active player (deterministic default until customized)
+  const currentAvatar = useMemo<VeggieAvatarConfig>(
+    () => sanitizeVeggieAvatar(stats.avatar, currentAccount?.username),
+    [stats.avatar, currentAccount?.username]
+  );
+
+  const handleSaveAvatar = useCallback(
+    (newAvatar: VeggieAvatarConfig) => {
+      const cleanAvatar = sanitizeVeggieAvatar(newAvatar, currentAccount?.username);
+      const updatedStats: PlayerStats = {
+        ...stats,
+        avatar: cleanAvatar,
+      };
+      setStats(updatedStats);
+      const syncBoardStates = isArchiveMode
+        ? currentAccount?.gameStates || {}
+        : gameStates;
+      syncAccountData(updatedStats, syncBoardStates, () => {
+        void refreshFriendsSummary();
+      });
+      showToast('آواتار سبزیجات شما ذخیره شد! 🥦✨');
+    },
+    [
+      currentAccount?.username,
+      currentAccount?.gameStates,
+      gameStates,
+      isArchiveMode,
+      refreshFriendsSummary,
+      showToast,
+      stats,
+      syncAccountData,
+    ]
+  );
+
+  // Purchase 1 Streak Freeze for 200 seeds (up to max 3)
+  const handlePurchaseStreakFreeze = useCallback(() => {
+    const result = purchaseStreakFreeze(stats, todayStr);
+    if (!result.ok) {
+      playErrorSound(settings.soundEnabled);
+      showToast(result.error || 'امکان خرید فریز استریک وجود ندارد.');
+      return;
+    }
+    setStats(result.stats);
+    const syncBoardStates = isArchiveMode
+      ? currentAccount?.gameStates || {}
+      : gameStates;
+    syncAccountData(result.stats, syncBoardStates);
+    showToast(
+      `❄️ ۱ فریز استریک خریداری شد! (${STREAK_FREEZE_COST.toLocaleString('fa-IR')}- بذر)`
+    );
+  }, [
+    stats,
+    todayStr,
+    settings.soundEnabled,
+    showToast,
+    isArchiveMode,
+    currentAccount?.gameStates,
+    gameStates,
+    syncAccountData,
+  ]);
+
   // Save active game state and player stats locally (scoped strictly to currentGame.dateKey)
   useEffect(() => {
     try {
@@ -833,14 +963,23 @@ export default function App() {
     await handleEnableNotifications();
   }, [notificationPermission, notificationsEnabled, handleEnableNotifications, showToast]);
 
-  // Send a test notification right away (uses a random colored rage-bait notification with username)
+  // Send a real end-to-end encrypted Web Push test from the server (with clean local fallback if unsubscribed)
   const handleSendTestNotification = useCallback(async () => {
+    const serverRes = await sendServerTestPush();
+    if (serverRes.ok) {
+      showToast('اعلان واقعی از سرور ارسال شد! تا چند لحظه روی دستگاه ظاهر می‌شود 🔔');
+      return;
+    }
+    if (serverRes.viaServer && serverRes.error) {
+      showToast(serverRes.error);
+      return;
+    }
     const sent = await showDailyRageBaitNotification(
       currentAccount?.username || null,
       `kalambaz-test-${Date.now()}`
     );
     if (sent) {
-      showToast('اعلان آزمایشی ارسال شد! 🔔');
+      showToast('اعلان آزمایشی محلی ارسال شد! 🔔');
     } else {
       showToast('امکان نمایش اعلان وجود ندارد؛ تنظیمات اعلان گوشی را بررسی کنید.');
     }
@@ -1168,6 +1307,7 @@ export default function App() {
       <Header
         streak={stats.currentStreak}
         username={currentAccount?.username}
+        avatar={currentAvatar}
         onOpenHelp={() => {
           setHelpInitialSlide(0);
           setIsHelpOpen(true);
@@ -1403,6 +1543,8 @@ export default function App() {
         onRefreshFriends={refreshFriendsSummary}
         onNudgeFriend={handleNudgeFriend}
         onNudgeAll={handleNudgeAllFriends}
+        currentAvatar={currentAvatar}
+        onSaveAvatar={handleSaveAvatar}
       />
 
       <PreGameAdModal
@@ -1451,6 +1593,7 @@ export default function App() {
         todayDateKey={todayStr}
         onPlayCalendarDate={handleSelectPlayableDate}
         onReturnToToday={() => handleSelectPlayableDate(todayStr)}
+        onPurchaseStreakFreeze={handlePurchaseStreakFreeze}
       />
 
       <UpdateNotesModal
@@ -1471,6 +1614,7 @@ export default function App() {
         notificationPermission={notificationPermission}
         notificationsEnabled={notificationsEnabled}
         onToggleNotifications={handleToggleNotifications}
+        onSendTestNotification={handleSendTestNotification}
         isInstallable={isInstallable}
         isInstalled={isInstalled}
         onInstallApp={handleInstallApp}

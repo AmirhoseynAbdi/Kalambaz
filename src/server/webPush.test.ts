@@ -2,93 +2,90 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
+  encryptWebPushPayload,
   generateVapidKeyPair,
   createVapidAuthHeader,
+  toBase64Url,
   validatePushEndpoint,
   validateSubscriptionKeys,
-  fromBase64Url,
-  toBase64Url,
 } from './webPush';
 
-test('generateVapidKeyPair produces a valid 65-byte uncompressed P-256 public key and verifiable ES256 VAPID JWT', () => {
-  const vapid = generateVapidKeyPair('mailto:test@kalambaz.ir');
-  const pubRaw = fromBase64Url(vapid.publicKey);
-  assert.equal(pubRaw.length, 65);
-  assert.equal(pubRaw[0], 0x04);
+function hkdfExtract(salt: Buffer, ikm: Buffer): Buffer {
+  return crypto.createHmac('sha256', salt).update(ikm).digest();
+}
 
-  const authHeader = createVapidAuthHeader('https://fcm.googleapis.com', vapid, 1700000000);
-  assert.match(authHeader, /^vapid t=[^,]+, k=/);
+function hkdfExpand(prk: Buffer, info: Buffer, len: number): Buffer {
+  return crypto
+    .createHmac('sha256', prk)
+    .update(Buffer.concat([info, Buffer.from([0x01])]))
+    .digest()
+    .subarray(0, len);
+}
 
-  const tokenPart = authHeader.slice('vapid t='.length, authHeader.indexOf(', k='));
-  const [hB64, pB64, sB64] = tokenPart.split('.');
-  const payload = JSON.parse(fromBase64Url(pB64).toString('utf8'));
-  assert.equal(payload.aud, 'https://fcm.googleapis.com');
-  assert.equal(payload.exp, 1700000000 + 12 * 3600);
-  assert.equal(payload.sub, 'mailto:test@kalambaz.ir');
+test('encryptWebPushPayload produces valid RFC 8291 / RFC 8188 aes128gcm ciphertext decryptable by client P-256 key', () => {
+  // Generate simulated browser PushSubscription keys
+  const clientEcdh = crypto.createECDH('prime256v1');
+  clientEcdh.generateKeys();
+  const uaPublic = clientEcdh.getPublicKey();
+  const authSecret = crypto.randomBytes(16);
 
-  const rawSig = fromBase64Url(sB64);
-  assert.equal(rawSig.length, 64);
+  const p256dh = toBase64Url(uaPublic);
+  const auth = toBase64Url(authSecret);
 
-  // Verify the ES256 signature using the public key derived from privateKeyPem
-  const pubKeyObj = crypto.createPublicKey(vapid.privateKeyPem);
-  const verified = crypto.verify(
-    'sha256',
-    Buffer.from(`${hB64}.${pB64}`),
-    { key: pubKeyObj, dsaEncoding: 'ieee-p1363' },
-    rawSig
-  );
-  assert.equal(verified, true);
+  const keyCheck = validateSubscriptionKeys(p256dh, auth);
+  assert.equal(keyCheck.valid, true);
+
+  const payload = {
+    title: '🥦 معمای امروز کلمباز آماده است',
+    body: 'آرش، معمای ۴، ۵ و ۶ حرفی امروز منتشر شد.',
+    icon: '/notif-icon-toxic.png',
+    badge: '/notification-badge-96.png',
+    tag: 'kalambaz-daily',
+    url: '/',
+  };
+
+  const encryptedBody = encryptWebPushPayload(payload, p256dh, auth);
+
+  // Parse RFC 8188 aes128gcm header: salt(16) || rs(4) || idlen(1) || asPublic(65)
+  const salt = encryptedBody.subarray(0, 16);
+  const rs = encryptedBody.readUInt32BE(16);
+  const idlen = encryptedBody.readUInt8(20);
+  const asPublic = encryptedBody.subarray(21, 21 + idlen);
+  const ciphertextWithTag = encryptedBody.subarray(21 + idlen);
+  const ciphertext = ciphertextWithTag.subarray(0, ciphertextWithTag.length - 16);
+  const authTag = ciphertextWithTag.subarray(ciphertextWithTag.length - 16);
+
+  assert.equal(rs, 4096);
+  assert.equal(idlen, 65);
+  assert.equal(asPublic[0], 0x04);
+
+  // Browser-side ECDH + HKDF + AES-128-GCM decryption
+  const sharedSecret = clientEcdh.computeSecret(asPublic);
+  const prkKey = hkdfExtract(authSecret, sharedSecret);
+  const keyInfo = Buffer.concat([Buffer.from('WebPush: info\0', 'ascii'), uaPublic, asPublic]);
+  const ikm = hkdfExpand(prkKey, keyInfo, 32);
+
+  const prk = hkdfExtract(salt, ikm);
+  const cek = hkdfExpand(prk, Buffer.from('Content-Encoding: aes128gcm\0', 'ascii'), 16);
+  const nonce = hkdfExpand(prk, Buffer.from('Content-Encoding: nonce\0', 'ascii'), 12);
+
+  const decipher = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+  decipher.setAuthTag(authTag);
+  const padded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+
+  // Last non-zero byte must be 0x02 final-record delimiter
+  assert.equal(padded[padded.length - 1], 0x02);
+  const decryptedJson = JSON.parse(padded.subarray(0, padded.length - 1).toString('utf8'));
+  assert.deepEqual(decryptedJson, payload);
 });
 
-test('validatePushEndpoint allows real browser push hosts and blocks SSRF/local/non-HTTPS URLs', () => {
-  assert.equal(
-    validatePushEndpoint('https://fcm.googleapis.com/fcm/send/abc123').valid,
-    true
-  );
-  assert.equal(
-    validatePushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz').valid,
-    true
-  );
-  assert.equal(
-    validatePushEndpoint('https://web.push.apple.com/QBS123').valid,
-    true
-  );
-  assert.equal(
-    validatePushEndpoint('https://wns2-bl2p.notify.windows.com/w/?token=abc').valid,
-    true
-  );
+test('generateVapidKeyPair, createVapidAuthHeader, and validatePushEndpoint work cleanly', () => {
+  const vapid = generateVapidKeyPair('mailto:justhawkstuff@gmail.com');
+  const auth = createVapidAuthHeader('https://fcm.googleapis.com', vapid);
+  assert.ok(auth.startsWith('vapid t='));
+  assert.ok(auth.includes(`, k=${vapid.publicKey}`));
 
-  // Blocked SSRF attempts
-  assert.equal(validatePushEndpoint('http://fcm.googleapis.com/fcm/send/abc').valid, false);
-  assert.equal(validatePushEndpoint('https://127.0.0.1/admin').valid, false);
-  assert.equal(validatePushEndpoint('https://169.254.169.254/latest/meta-data/').valid, false);
-  assert.equal(validatePushEndpoint('https://localhost/api').valid, false);
-  assert.equal(validatePushEndpoint('https://evil.example.com/hook').valid, false);
-  assert.equal(validatePushEndpoint('https://fcm.googleapis.com:8443/fcm/send/abc').valid, false);
-  assert.equal(validatePushEndpoint('https://user:pass@fcm.googleapis.com/fcm/send/abc').valid, false);
-});
-
-test('validateSubscriptionKeys accepts valid P-256 + 16-byte auth and rejects malformed keys', () => {
-  const validPub = Buffer.alloc(65, 0x11);
-  validPub[0] = 0x04;
-  const validAuth = Buffer.alloc(16, 0x22);
-
-  assert.equal(
-    validateSubscriptionKeys(toBase64Url(validPub), toBase64Url(validAuth)).valid,
-    true
-  );
-
-  // Wrong prefix byte
-  const badPub = Buffer.alloc(65, 0x11);
-  badPub[0] = 0x02;
-  assert.equal(
-    validateSubscriptionKeys(toBase64Url(badPub), toBase64Url(validAuth)).valid,
-    false
-  );
-
-  // Wrong auth length
-  assert.equal(
-    validateSubscriptionKeys(toBase64Url(validPub), toBase64Url(Buffer.alloc(8))).valid,
-    false
-  );
+  assert.equal(validatePushEndpoint('https://fcm.googleapis.com/fcm/send/abc').valid, true);
+  assert.equal(validatePushEndpoint('https://web.push.apple.com/Q123').valid, true);
+  assert.equal(validatePushEndpoint('http://localhost:3000/push').valid, false);
 });

@@ -16,6 +16,7 @@ import {
   BarChart3,
   Users,
   LogIn,
+  Snowflake,
 } from 'lucide-react';
 import {
   PlayerStats,
@@ -25,7 +26,18 @@ import {
   DailyGameState,
   FriendsSummaryResponse,
 } from '../../types';
-import { calculateGuessPoints, HINT_COST } from '../../game/wordleLogic';
+import {
+  calculateGuessPoints,
+  getTodayDateString,
+  HINT_COST,
+} from '../../game/wordleLogic';
+import {
+  MAX_STREAK_FREEZES,
+  STREAK_FREEZE_COST,
+  STREAK_FREEZE_REFILL_DAYS,
+  normalizeStreakFreezeState,
+  getDaysUntilNextFreezeRefill,
+} from '../../utils/streakFreeze';
 import { GreenSeedIcon } from '../GreenSeedIcon';
 import { KALAMBAZ_SOCIALS, TelegramIcon, XSocialIcon } from '../SocialIcons';
 import { ReferralCard } from '../ReferralCard';
@@ -81,6 +93,7 @@ interface StatsModalProps {
   todayDateKey?: string;
   onPlayCalendarDate?: (dateKey: string) => void;
   onReturnToToday?: () => void;
+  onPurchaseStreakFreeze?: () => void;
 }
 
 export const StatsModal: React.FC<StatsModalProps> = ({
@@ -115,6 +128,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   todayDateKey,
   onPlayCalendarDate,
   onReturnToToday,
+  onPurchaseStreakFreeze,
 }) => {
   const isArchivePuzzle = Boolean(
     activeDateKey && todayDateKey && activeDateKey !== todayDateKey
@@ -1041,6 +1055,122 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Streak Freeze Protection Panel */}
+              {(() => {
+                const effectiveToday = todayDateKey || getTodayDateString();
+                const freezeState = normalizeStreakFreezeState(stats);
+                const ownedFreezes = freezeState.streakFreezes ?? MAX_STREAK_FREEZES;
+                const daysUntilRefill = getDaysUntilNextFreezeRefill(freezeState, effectiveToday);
+                const isFreezeFull = ownedFreezes >= MAX_STREAK_FREEZES;
+                const canBuyFreeze =
+                  Boolean(onPurchaseStreakFreeze) &&
+                  !isFreezeFull &&
+                  totalPoints >= STREAK_FREEZE_COST;
+
+                return (
+                  <div
+                    data-testid="streak-freeze-panel"
+                    className={`mb-4 p-3.5 rounded-2xl ${
+                      darkMode
+                        ? 'bg-[#0c273b] text-[#e0f2fe] ring-1 ring-[#38bdf8]/25'
+                        : 'bg-[#e8f6ff] text-[#0c4a6e] ring-1 ring-[#0284c7]/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Snowflake
+                          className={`w-4 h-4 shrink-0 ${
+                            darkMode ? 'text-[#38bdf8]' : 'text-[#0284c7]'
+                          }`}
+                        />
+                        <h4 className="text-xs font-extrabold truncate">
+                          فریز استریک
+                        </h4>
+                      </div>
+                      <span
+                        data-testid="streak-freeze-count"
+                        className={`text-xs font-black tabular-nums shrink-0 ${
+                          darkMode ? 'text-[#7dd3fc]' : 'text-[#0369a1]'
+                        }`}
+                      >
+                        {ownedFreezes.toLocaleString('fa-IR')} از{' '}
+                        {MAX_STREAK_FREEZES.toLocaleString('fa-IR')} آماده
+                      </span>
+                    </div>
+
+                    {/* 3 Shield Slots */}
+                    <div className="grid grid-cols-3 gap-2 mb-2.5" aria-hidden="true">
+                      {Array.from({ length: MAX_STREAK_FREEZES }).map((_, idx) => {
+                        const armed = idx < ownedFreezes;
+                        return (
+                          <div
+                            key={idx}
+                            className={`h-9 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-extrabold transition-all ${
+                              armed
+                                ? darkMode
+                                  ? 'bg-[#0369a1] text-white shadow-xs'
+                                  : 'bg-[#0284c7] text-white shadow-xs'
+                                : darkMode
+                                ? 'bg-[#081a29]/75 text-[#38bdf8]/45 border border-dashed border-[#38bdf8]/30'
+                                : 'bg-white/75 text-[#0284c7]/45 border border-dashed border-[#0284c7]/35'
+                            }`}
+                          >
+                            <Snowflake className="w-3.5 h-3.5 shrink-0" />
+                            <span>{armed ? 'فعال' : 'خالی'}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div
+                        className={`text-[10px] font-bold leading-relaxed min-w-0 ${
+                          darkMode ? 'text-[#bae6fd]' : 'text-[#075985]'
+                        }`}
+                      >
+                        {isFreezeFull ? (
+                          <span>
+                            ظرفیت تکمیل است · در روز غیبت به‌طور خودکار از استریک محافظت می‌کند
+                          </span>
+                        ) : (
+                          <span>
+                            شارژ رایگان بعدی:{' '}
+                            <strong className="tabular-nums">
+                              {(daysUntilRefill ?? STREAK_FREEZE_REFILL_DAYS).toLocaleString(
+                                'fa-IR'
+                              )}{' '}
+                              روز دیگر
+                            </strong>{' '}
+                            (هر {STREAK_FREEZE_REFILL_DAYS.toLocaleString('fa-IR')} روز ۱ فریز)
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={onPurchaseStreakFreeze}
+                        disabled={!canBuyFreeze}
+                        data-testid="buy-streak-freeze-btn"
+                        aria-label={
+                          isFreezeFull
+                            ? 'ظرفیت فریز استریک تکمیل است'
+                            : `خرید یک فریز استریک با ${STREAK_FREEZE_COST.toLocaleString('fa-IR')} بذر`
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold shrink-0 whitespace-nowrap transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                          darkMode
+                            ? 'bg-[#0284c7] hover:bg-[#0369a1] text-white'
+                            : 'bg-[#0369a1] hover:bg-[#075985] text-white'
+                        }`}
+                      >
+                        {isFreezeFull
+                          ? 'ظرفیت تکمیل'
+                          : `خرید (${STREAK_FREEZE_COST.toLocaleString('fa-IR')} بذر)`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Calendar View of Completed Daily Puzzles & Playable Archive */}
               <StreakCalendar

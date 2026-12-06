@@ -35,26 +35,23 @@ export const NOTIFICATION_MOOD_ICON_PATHS: Record<NotificationMood, string> = {
 };
 
 /**
- * Short, punchy Duolingo-style Persian rage-bait notification pool.
- * Uses `{name}` for the player's username (falls back cleanly to «رفیق» for guests)
- * and pairs each mood with its own vibrant colored Kalambaz broccoli icon.
+ * Friendly, natural Persian daily puzzle reminder pool.
+ * Uses `{name}` for the player's username (falls back to «رفیق» for guests)
+ * and avoids scare/alarmist phrasing that triggers browser anti-spam detectors.
  */
 export const RAGE_BAIT_NOTIFICATIONS: readonly RageBaitNotificationTemplate[] = [
-  { mood: 'fire', title: '🔥 {name}، کم آوردی؟', body: 'کلمه امروز سخته، فکر نکنم از پسش بربیای... 😏' },
-  { mood: 'amber', title: '⏰ استریکت داره میپره {name}!', body: 'دو دقیقه وقت نداری یا میترسی ببازی؟' },
-  { mood: 'chaos', title: '👀 بقیه حل کردن {name}...', body: 'فقط تو موندی! کلمه امروز رو ببین.' },
-  { mood: 'toxic', title: '🥦 {name}، مغزت خاموش شده؟', body: 'کلمه امروز ۲ ثانیه کار داره، بیا ثابت کن.' },
-  { mood: 'ice', title: '🥶 استریک {name} یخ زد!', body: 'یه روز نیای همه زحمتات میپره ها...' },
-  { mood: 'fire', title: '😤 {name}، قهر کردی؟', body: 'دیروز که خیلی ادعات میشد، پس کجایی؟' },
-  { mood: 'chaos', title: '😈 شرط میبندم نمیتونی {name}!', body: 'کلمه ۵ حرفی امروز اشکتو درمیاره.' },
-  { mood: 'amber', title: '🚨 اخطار به {name}!', body: 'بروکلی کلمباز از دستت شاکی شده. بیا یه دست بزن.' },
-  { mood: 'toxic', title: '🤭 {name}، جا زدی؟', body: 'همه دارن رکورد میزنن، تو هنوز نیومدی!' },
-  { mood: 'ice', title: '💔 {name}، ما رو یادت رفت...', body: 'کلمباز تنها مونده. فقط یه کلمه حدس بزن!' },
-  { mood: 'fire', title: '🔥 {name}، اینو حل کن ببینم!', body: '۹۰٪ امروز تو ۶ حرفی گیر کردن، تو چی؟' },
-  { mood: 'chaos', title: '⚡ {name}، وقت کمه!', body: 'رقیبات ازت جلو زدن، جدول منتظرته.' },
-  { mood: 'amber', title: '👀 {name}، هنوز اسکرول میکنی؟', body: 'به جای گوشی‌گردی الکی، کلمه امروزو بزن!' },
-  { mood: 'toxic', title: '🧠 {name}، لغت‌هات تموم شد؟', body: 'بیا ببینیم امروز تو چند حدس میبازی 😜' },
-  { mood: 'ice', title: '⏳ آخرین اخطار به {name}!', body: 'نصف روز رفت و هنوز یه دونه هم حل نکردی!' },
+  { mood: 'fire', title: '🥦 معمای امروز کلمباز آماده است', body: '{name}، کلمات ۴، ۵ و ۶ حرفی امروز منتشر شدند.' },
+  { mood: 'amber', title: 'یادآور استریک روزانه کلمباز', body: '{name}، با حل یک کلمه استریک امروزت را حفظ کن.' },
+  { mood: 'chaos', title: 'چالش تازه کلمباز منتظرته', body: '{name}، فکر می‌کنی کلمه ۵ حرفی امروز را در چند حدس پیدا کنی؟' },
+  { mood: 'toxic', title: 'سلام {name}، معمای امروزت اینجاست', body: 'یک کلمه جدید برای تمرین ذهن در کلمباز آماده شده.' },
+  { mood: 'ice', title: 'معمای جدید امروز در کلمباز', body: '{name}، جدول امروز آماده است؛ بیا ببینیم چطور پیش می‌رود.' },
+  { mood: 'fire', title: 'کلمه امروز کلمباز را امتحان کن', body: '{name}، وقت یک دست کلمه‌بازی کوتاه و جذاب است.' },
+  { mood: 'chaos', title: 'یه دست کلمباز بزنیم؟', body: '{name}، ببین کلمه ۴ یا ۵ حرفی امروز را پیدا می‌کنی؟' },
+  { mood: 'amber', title: 'کلمباز امروزت آماده شده', body: '{name}، کلمه جدید امروز را همین حالا امتحان کن.' },
+  { mood: 'toxic', title: 'وقت بازی کلمه روزانه است', body: '{name}، دو دقیقه استراحت کن و کلمه امروز کلمباز را حدس بزن.' },
+  { mood: 'ice', title: 'کلمات تازه امروز منتشر شدند', body: '{name}، جدول ۴، ۵ و ۶ حرفی امروز منتظر حدس اولت است.' },
+  { mood: 'fire', title: 'استریک روزانه‌ات را ادامه بده', body: '{name}، معماهای امروز کلمباز در دسترس هستند.' },
+  { mood: 'chaos', title: 'رکورد جدیدی در راه است', body: '{name}، معمای امروز کلمباز آماده حل شدن است.' },
 ];
 
 /**
@@ -122,8 +119,14 @@ export async function syncNotificationProfileToSw(username?: string | null): Pro
 }
 
 /**
- * Pure helper: determine whether push notifications should automatically activate
- * (or prompt for permission) after a player's first win or first login.
+ * Pure helper: determine whether push notifications should automatically re-activate
+ * on milestone events.
+ *
+ * IMPORTANT (Chrome Anti-Spam Compliance):
+ * NEVER auto-prompt `Notification.requestPermission()` when `permission === 'default'` —
+ * browsers classify unsolicited permission prompts without an explicit notification button
+ * click as spam/abusive notifications. Only silently re-enable & sync push subscription
+ * when the user has ALREADY granted notification permission (`permission === 'granted'`).
  */
 export function shouldAutoEnableNotificationsOnTrigger(params: {
   trigger: NotificationAutoTrigger;
@@ -132,11 +135,9 @@ export function shouldAutoEnableNotificationsOnTrigger(params: {
   optedOut: boolean;
   alreadyAutoPromptedForTrigger: boolean;
 }): boolean {
-  if (params.permission === 'unsupported' || params.permission === 'denied') return false;
+  if (params.permission !== 'granted') return false;
   if (params.optedOut) return false;
-  if (params.permission === 'granted' && params.enabled) return false;
-  if (params.permission === 'granted' && !params.enabled) return true;
-  return !params.alreadyAutoPromptedForTrigger;
+  return !params.enabled;
 }
 
 /**
@@ -158,7 +159,9 @@ export function shouldShowStatsNotificationCta(params: {
 }
 
 /**
- * Pure helper: determine whether today's daily puzzle reminder notification should fire.
+ * Pure helper: determine whether a local fallback reminder should fire.
+ * Never fires while the user is actively viewing the page (`isPageVisible === true`) —
+ * background reminders are delivered via real encrypted server Web Push instead.
  */
 export function shouldTriggerDailyNotification(params: {
   enabled: boolean;
@@ -166,7 +169,9 @@ export function shouldTriggerDailyNotification(params: {
   todayDateKey: string;
   lastNotifiedDateKey: string | null;
   hasUnsolvedPuzzleToday: boolean;
+  isPageVisible?: boolean;
 }): boolean {
+  if (params.isPageVisible) return false;
   if (!params.enabled) return false;
   if (params.permission !== 'granted') return false;
   if (!params.hasUnsolvedPuzzleToday) return false;
@@ -301,8 +306,17 @@ async function sendSubscriptionToServer(subscription: PushSubscription): Promise
   }
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Subscribe the browser's Service Worker to real background Web Push using the server's VAPID key.
+ * Automatically replaces any stale subscription bound to an old VAPID key.
  */
 export async function subscribeToWebPush(): Promise<boolean> {
   if (
@@ -323,17 +337,80 @@ export async function subscribeToWebPush(): Promise<boolean> {
     const reg = await navigator.serviceWorker.ready;
     if (!reg || !reg.pushManager) return false;
 
+    const expectedKeyBytes = urlBase64ToUint8Array(publicKey);
     let subscription = await reg.pushManager.getSubscription();
+
+    if (subscription) {
+      const existingKeyBuf = subscription.options?.applicationServerKey;
+      const existingKeyBytes = existingKeyBuf ? new Uint8Array(existingKeyBuf) : null;
+      if (existingKeyBytes && !bytesEqual(existingKeyBytes, expectedKeyBytes)) {
+        await subscription.unsubscribe().catch(() => {});
+        subscription = null;
+      }
+    }
+
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey),
+        applicationServerKey: expectedKeyBytes,
       });
     }
 
     return await sendSubscriptionToServer(subscription);
   } catch {
     return false;
+  }
+}
+
+/**
+ * Send a real end-to-end encrypted Web Push test from the backend to this device's Service Worker.
+ */
+export async function sendServerTestPush(): Promise<{
+  ok: boolean;
+  viaServer: boolean;
+  expired?: boolean;
+  error?: string;
+}> {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return { ok: false, viaServer: false };
+  }
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      const subscribed = await subscribeToWebPush();
+      if (!subscribed) return { ok: false, viaServer: false };
+      subscription = await reg.pushManager.getSubscription();
+    }
+    if (!subscription?.endpoint) {
+      return { ok: false, viaServer: false };
+    }
+
+    // Ensure backend has the latest keys for this subscription before dispatching test
+    await sendSubscriptionToServer(subscription);
+
+    const res = await fetch('/api/push/test-self', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok) {
+      return { ok: true, viaServer: true };
+    }
+    return {
+      ok: false,
+      viaServer: true,
+      expired: Boolean(data?.expired) || res.status === 410,
+      error: typeof data?.error === 'string' ? data.error : undefined,
+    };
+  } catch {
+    return { ok: false, viaServer: false };
   }
 }
 
@@ -352,13 +429,7 @@ export async function syncExistingPushSubscription(): Promise<void> {
   }
 
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const existing = await reg.pushManager.getSubscription();
-    if (existing) {
-      await sendSubscriptionToServer(existing);
-    } else {
-      await subscribeToWebPush();
-    }
+    await subscribeToWebPush();
   } catch {}
 }
 
@@ -514,10 +585,10 @@ export async function requestAndEnableNotifications(options?: {
       const cleanName =
         typeof options?.username === 'string' && options.username.trim()
           ? options.username.trim()
-          : 'رفیق';
+          : 'دوست عزیز';
       await showKalabazNotification(
-        `🥦 حواسم بهت هست ${cleanName}!`,
-        'اعلان کلمباز روشن شد؛ یادت بره بازی کنی سراغت میام 😈',
+        '🥦 اعلان روزانه کلمباز فعال شد',
+        `${cleanName}، هر روز معمای جدید و تلنگر دوستان برایت ارسال می‌شود.`,
         'kalambaz-welcome',
         NOTIFICATION_MOOD_ICON_PATHS.toxic
       );

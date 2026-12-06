@@ -1,5 +1,9 @@
-import { WordEntry, EvaluationResult, PlayerStats } from '../types';
-import { getDailyPlaylistIndex } from './dailyWordPlaylist';
+import type { WordEntry, EvaluationResult, PlayerStats } from '../types.ts';
+import { getDailyPlaylistIndex } from './dailyWordPlaylist.ts';
+import {
+  reconcileStreakWithFreezes,
+  isGapFullyBridgedByFreezes,
+} from '../utils/streakFreeze.ts';
 
 /**
  * Normalizes Persian string (unifies Arabic/Persian variants like ك/ی, removes zero-width characters)
@@ -267,9 +271,11 @@ export function updateDailyStreak(
   numGuesses: number,
   wordLength?: 4 | 5 | 6
 ): PlayerStats {
+  const reconciled = reconcileStreakWithFreezes(currentStats, todayStr).stats;
+
   const existingCompleted: { [dateKey: string]: (4 | 5 | 6)[] } = {};
-  if (currentStats.completedDates && typeof currentStats.completedDates === 'object') {
-    for (const [k, v] of Object.entries(currentStats.completedDates)) {
+  if (reconciled.completedDates && typeof reconciled.completedDates === 'object') {
+    for (const [k, v] of Object.entries(reconciled.completedDates)) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(v)) {
         existingCompleted[k] = [...v];
       }
@@ -277,9 +283,9 @@ export function updateDailyStreak(
   }
 
   const stats: PlayerStats = {
-    ...currentStats,
-    points: Math.max(0, Number(currentStats.points) || 0),
-    guessDistribution: { ...currentStats.guessDistribution },
+    ...reconciled,
+    points: Math.max(0, Number(reconciled.points) || 0),
+    guessDistribution: { ...reconciled.guessDistribution },
     completedDates: existingCompleted,
   };
 
@@ -303,18 +309,24 @@ export function updateDailyStreak(
     }
   }
 
-  // Check streak based on day continuity
+  // Check streak based on day continuity (including gaps bridged by streak freezes)
   if (!stats.lastPlayedDate) {
     stats.currentStreak = 1;
   } else if (stats.lastPlayedDate === todayStr) {
     // Already recorded a game today, keep current streak
+    if (stats.currentStreak < 1) {
+      stats.currentStreak = 1;
+    }
   } else {
     const diff = getDaysDifference(stats.lastPlayedDate, todayStr);
-    if (diff === 1) {
-      // Consecutive day!
+    const bridgedByFreeze =
+      stats.currentStreak > 0 &&
+      isGapFullyBridgedByFreezes(stats.lastPlayedDate, todayStr, stats.frozenDates);
+    if (diff === 1 || bridgedByFreeze) {
+      // Consecutive day or gap protected by streak freezes!
       stats.currentStreak += 1;
     } else {
-      // Gap in days, reset to 1
+      // Unbridged gap in days, reset to 1
       stats.currentStreak = 1;
     }
   }

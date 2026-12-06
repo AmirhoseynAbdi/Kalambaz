@@ -18,6 +18,7 @@ import {
   Check,
   UserMinus,
   Clock,
+  Pencil,
 } from 'lucide-react';
 import {
   UserAccount,
@@ -25,6 +26,7 @@ import {
   DailyGameState,
   FriendSearchResult,
   FriendsSummaryResponse,
+  VeggieAvatarConfig,
 } from '../../types';
 import {
   apiLogin,
@@ -35,8 +37,11 @@ import {
   apiRemoveFriend,
 } from '../../utils/api';
 import { REFERRAL_REWARD_POINTS } from '../../utils/referral';
+import { sanitizeVeggieAvatar } from '../../utils/veggieAvatar';
 import { ReferralCard } from '../ReferralCard';
 import { FriendStreaksList } from '../FriendStreaksList';
+import { VeggieAvatar } from '../VeggieAvatar';
+import { VeggieAvatarCustomizer } from '../VeggieAvatarCustomizer';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -60,6 +65,8 @@ interface LoginModalProps {
   onRefreshFriends?: () => Promise<void> | void;
   onNudgeFriend?: (username: string) => void;
   onNudgeAll?: () => void;
+  currentAvatar?: VeggieAvatarConfig;
+  onSaveAvatar?: (avatar: VeggieAvatarConfig) => void;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
@@ -84,6 +91,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onRefreshFriends,
   onNudgeFriend,
   onNudgeAll,
+  currentAvatar,
+  onSaveAvatar,
 }) => {
   const shouldDefaultSignup =
     promptReason === 'first_win' || (!currentUsername && Boolean(pendingReferrer));
@@ -91,6 +100,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     shouldDefaultSignup ? 'signup' : 'login'
   );
   const [profileTab, setProfileTab] = useState<'friends' | 'streaks'>(initialProfileTab);
+  const [isEditingAvatar, setIsEditingAvatar] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -114,12 +124,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           : 'login'
       );
       setProfileTab(initialProfileTab);
+      setIsEditingAvatar(false);
       setErrorMessage('');
       setSearchError('');
       if (currentUsername) {
         void onRefreshFriends?.();
       }
     } else {
+      setIsEditingAvatar(false);
       setSearchQuery('');
       setSearchResults([]);
       setSearchError('');
@@ -348,7 +360,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     const filteredFriends = trimmedSearch
       ? friendsList.filter((f) => f.username.toLowerCase().includes(trimmedSearch))
       : friendsList;
-    const avatarInitial = Array.from(currentUsername.trim())[0] || 'ک';
+    const resolvedAvatar = sanitizeVeggieAvatar(currentAvatar, currentUsername);
 
     return (
       <div
@@ -381,18 +393,39 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             <X className="w-5 h-5" />
           </button>
 
-          {/* Profile Header + Log Out Button Only */}
+          {/* Profile Header + Veggie Avatar + Log Out Button */}
           <div className="flex items-center justify-between gap-3 pl-10 mb-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-lg shrink-0 ${
-                  darkMode
-                    ? 'bg-[#16422b] text-[#86efac]'
-                    : 'bg-[#dcfce7] text-[#15803d]'
-                }`}
+              <button
+                type="button"
+                data-testid="open-avatar-editor-btn"
+                onClick={() => setIsEditingAvatar((prev) => !prev)}
+                aria-label="شخصی‌سازی آواتار سبزیجات"
+                title="تغییر آواتار سبزیجات"
+                className="relative group shrink-0 focus:outline-hidden active:scale-95 transition-transform"
               >
-                {avatarInitial}
-              </div>
+                <VeggieAvatar
+                  config={resolvedAvatar}
+                  username={currentUsername}
+                  size={52}
+                  roundedClass="rounded-2xl shadow-md"
+                  className={
+                    darkMode
+                      ? 'ring-2 ring-[#4ade80]/55 group-hover:ring-[#4ade80]'
+                      : 'ring-2 ring-[#7e22ce]/45 group-hover:ring-[#7e22ce]'
+                  }
+                />
+                <span
+                  className={`absolute -bottom-1 -left-1 w-5 h-5 rounded-full flex items-center justify-center shadow-sm border-2 ${
+                    darkMode
+                      ? 'bg-[#16a34a] border-[#211836] text-white'
+                      : 'bg-[#7e22ce] border-white text-white'
+                  }`}
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                </span>
+              </button>
+
               <div className="min-w-0">
                 <h2 className="text-lg font-black font-['Lalezar',sans-serif] truncate">
                   {currentUsername}
@@ -408,10 +441,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <span aria-hidden="true" className="opacity-60">
                     ·
                   </span>
-                  <span className="tabular-nums">
-                    {friendsList.filter((f) => f.currentStreak > 0).length.toLocaleString('fa-IR')}{' '}
-                    استریک فعال
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingAvatar((prev) => !prev)}
+                    className={`underline underline-offset-2 font-extrabold whitespace-nowrap ${
+                      darkMode ? 'text-[#86efac] hover:text-white' : 'text-[#7e22ce] hover:text-[#581c87]'
+                    }`}
+                  >
+                    {isEditingAvatar ? 'بستن ویرایشگر' : 'تغییر آواتار'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -428,6 +466,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </button>
             )}
           </div>
+
+          {isEditingAvatar ? (
+            <VeggieAvatarCustomizer
+              initialAvatar={resolvedAvatar}
+              username={currentUsername}
+              darkMode={darkMode}
+              onSave={(newAvatar) => {
+                onSaveAvatar?.(newAvatar);
+                setIsEditingAvatar(false);
+              }}
+              onCancel={() => setIsEditingAvatar(false)}
+            />
+          ) : (
+            <>
 
           {/* 2 Separate Profile Tabs: Friends List | Friend Streaks */}
           <div
@@ -563,16 +615,24 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                                 : 'bg-[#eefaf2] border border-emerald-950/8'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="text-xs font-extrabold truncate">
-                                {user.username}
-                              </div>
-                              <div
-                                className={`text-[10px] font-bold tabular-nums ${
-                                  darkMode ? 'text-[#a89cc8]' : 'text-[#4b6b57]'
-                                }`}
-                              >
-                                استریک شخصی: {user.currentStreak.toLocaleString('fa-IR')} روز
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <VeggieAvatar
+                                config={user.avatar}
+                                username={user.username}
+                                size={36}
+                                roundedClass="rounded-xl"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold truncate">
+                                  {user.username}
+                                </div>
+                                <div
+                                  className={`text-[10px] font-bold tabular-nums ${
+                                    darkMode ? 'text-[#a89cc8]' : 'text-[#4b6b57]'
+                                  }`}
+                                >
+                                  استریک شخصی: {user.currentStreak.toLocaleString('fa-IR')} روز
+                                </div>
                               </div>
                             </div>
 
@@ -659,14 +719,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                               : 'bg-[#dcfce7] border border-emerald-700/15'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold truncate">{req.username}</div>
-                            <div
-                              className={`text-[10px] font-bold tabular-nums ${
-                                darkMode ? 'text-[#bbf7d0]' : 'text-[#166534]'
-                              }`}
-                            >
-                              استریک شخصی: {req.currentStreak.toLocaleString('fa-IR')} روز
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <VeggieAvatar
+                              config={req.avatar}
+                              username={req.username}
+                              size={36}
+                              roundedClass="rounded-xl"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">{req.username}</div>
+                              <div
+                                className={`text-[10px] font-bold tabular-nums ${
+                                  darkMode ? 'text-[#bbf7d0]' : 'text-[#166534]'
+                                }`}
+                              >
+                                استریک شخصی: {req.currentStreak.toLocaleString('fa-IR')} روز
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -740,7 +808,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <div className="space-y-1.5">
                     {filteredFriends.map((friend) => {
                       const isBusy = busyUser === friend.username;
-                      const initial = Array.from(friend.username.trim())[0] || '؟';
                       return (
                         <div
                           key={friend.username}
@@ -752,15 +819,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div
-                              className={`w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                                darkMode
-                                  ? 'bg-[#2a1f45] text-[#86efac]'
-                                  : 'bg-[#dcfce7] text-[#15803d]'
-                              }`}
-                            >
-                              {initial}
-                            </div>
+                            <VeggieAvatar
+                              config={friend.avatar}
+                              username={friend.username}
+                              size={36}
+                              roundedClass="rounded-xl"
+                            />
                             <div className="min-w-0">
                               <div className="text-xs font-extrabold truncate">
                                 {friend.username}
@@ -857,6 +921,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               onNudgeAll={() => onNudgeAll?.()}
               onOpenAddFriends={() => setProfileTab('friends')}
             />
+          )}
+            </>
           )}
         </div>
       </div>

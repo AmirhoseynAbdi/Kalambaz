@@ -1,5 +1,5 @@
-import { DailyGameState, FriendStreakEntry, FriendStreakStatus, PlayerStats } from '../types';
-import { addDaysToDateKey } from './streakCalendar';
+import type { DailyGameState, FriendStreakEntry, FriendStreakStatus, PlayerStats } from '../types.ts';
+import { addDaysToDateKey } from './streakCalendar.ts';
 
 /**
  * Canonical lexicographical ordering of a pair of usernames so friendships are
@@ -196,21 +196,21 @@ export function buildFriendNudgeCopy(
 
   if (streakCount >= 3) {
     return {
-      title: `🔥 تلنگر از طرف ${cleanSender}!`,
-      body: `«${cleanSender}» منتظرته تا استریک ${daysFa} روزه‌تون تو کلمباز نپره! بیا کلمه امروز رو حل کن 🥦`,
+      title: `🔥 تلنگر از طرف ${cleanSender}`,
+      body: `«${cleanSender}» منتظرته تا استریک ${daysFa} روزه‌تون در کلمباز ادامه پیدا کنه! کلمه امروز آماده است 🥦`,
       iconPath: '/notif-icon-fire.png',
     };
   }
   if (streakCount >= 1) {
     return {
-      title: `⚡ ${cleanSender} بهت تلنگر زد!`,
-      body: `استریک ${daysFa} روزه‌تون با «${cleanSender}» در خطره! یه کلمه حل کن تا حفظ بشه.`,
+      title: `✨ ${cleanSender} بهت یادآوری کرد`,
+      body: `با حل یک کلمه امروز، استریک ${daysFa} روزه مشترکتون با «${cleanSender}» حفظ می‌شود.`,
       iconPath: '/notif-icon-amber.png',
     };
   }
   return {
-    title: `👋 تلنگر کلمبازی از ${cleanSender}!`,
-    body: `«${cleanSender}» امروز معمای کلمباز رو بازی کرده و منتظرته استریک مشترکتون رو شروع کنید 🥦`,
+    title: `👋 دعوت کلمبازی از ${cleanSender}`,
+    body: `«${cleanSender}» امروز معمای کلمباز را حل کرد و منتظرته استریک مشترکتون را شروع کنید 🥦`,
     iconPath: '/notif-icon-toxic.png',
   };
 }

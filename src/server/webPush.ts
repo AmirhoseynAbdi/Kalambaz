@@ -216,31 +216,153 @@ export function createVapidAuthHeader(
   return `vapid t=${signingInput}.${rawSigB64}, k=${vapid.publicKey}`;
 }
 
+export interface WebPushPayload {
+  title: string;
+  body: string;
+  icon?: string;
+  badge?: string;
+  tag?: string;
+  url?: string;
+  username?: string;
+  renotify?: boolean;
+}
+
+function hkdfExtract(salt: Buffer, ikm: Buffer): Buffer {
+  return crypto.createHmac('sha256', salt).update(ikm).digest();
+}
+
+function hkdfExpand(prk: Buffer, info: Buffer, length: number): Buffer {
+  // For RFC 8291/8188 all outputs are <= 32 bytes (single SHA-256 HMAC block)
+  const input = Buffer.concat([info, Buffer.from([0x01])]);
+  return crypto.createHmac('sha256', prk).update(input).digest().subarray(0, length);
+}
+
 /**
- * Send a standards-compliant VAPID-signed Web Push wake notification.
- * The Service Worker (`sw.js`) displays the Persian daily Kalambaz notification on push receipt.
+ * Encrypt a UTF-8 JSON push payload according to RFC 8291 (Web Push Message Encryption)
+ * and RFC 8188 (aes128gcm content coding) using Node's built-in crypto module.
  */
-export async function sendWebPushWakeup(
+export function encryptWebPushPayload(
+  payload: WebPushPayload | string,
+  clientP256dhB64Url: string,
+  clientAuthB64Url: string
+): Buffer {
+  const uaPublic = fromBase64Url(clientP256dhB64Url);
+  const authSecret = fromBase64Url(clientAuthB64Url);
+  if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) {
+    throw new Error('Invalid client p256dh public key');
+  }
+  if (authSecret.length !== 16) {
+    throw new Error('Invalid client auth secret');
+  }
+
+  const plaintext = Buffer.from(
+    typeof payload === 'string' ? payload : JSON.stringify(payload),
+    'utf8'
+  );
+  if (plaintext.length > 3800) {
+    throw new Error('Web Push payload exceeds safe RFC 8291 size limit');
+  }
+
+  // Generate ephemeral P-256 sender keypair
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const asPublic = ecdh.getPublicKey(); // 65-byte uncompressed 0x04 || X || Y
+  const ecdhSecret = ecdh.computeSecret(uaPublic); // 32 bytes
+
+  // RFC 8291 §3.3 — derive IKM from ECDH secret + auth_secret
+  const prkKey = hkdfExtract(authSecret, ecdhSecret);
+  const keyInfo = Buffer.concat([
+    Buffer.from('WebPush: info\0', 'ascii'),
+    uaPublic,
+    asPublic,
+  ]);
+  const ikm = hkdfExpand(prkKey, keyInfo, 32);
+
+  // RFC 8188 §2.2 & §2.3 — derive 16-byte CEK and 12-byte Nonce from random 16-byte salt
+  const salt = crypto.randomBytes(16);
+  const prk = hkdfExtract(salt, ikm);
+  const cek = hkdfExpand(prk, Buffer.from('Content-Encoding: aes128gcm\0', 'ascii'), 16);
+  const nonce = hkdfExpand(prk, Buffer.from('Content-Encoding: nonce\0', 'ascii'), 12);
+
+  // Single final record: plaintext || 0x02 delimiter
+  const paddedRecord = Buffer.concat([plaintext, Buffer.from([0x02])]);
+  const cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const encrypted = Buffer.concat([cipher.update(paddedRecord), cipher.final()]);
+  const authTag = cipher.getAuthTag(); // 16 bytes
+
+  // RFC 8188 §2.1 header: salt(16) || rs(4, BE=4096) || idlen(1, =65) || keyid(65)
+  const header = Buffer.alloc(16 + 4 + 1 + 65);
+  salt.copy(header, 0);
+  header.writeUInt32BE(4096, 16);
+  header.writeUInt8(65, 20);
+  asPublic.copy(header, 21);
+
+  return Buffer.concat([header, encrypted, authTag]);
+}
+
+function sanitizeTopic(rawTopic?: string): string | null {
+  if (!rawTopic) return null;
+  const clean = rawTopic.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  return clean.length > 0 ? clean : null;
+}
+
+/**
+ * Send a standards-compliant VAPID-signed Web Push message with RFC 8291 aes128gcm
+ * encrypted JSON payload and `Urgency: high` so background delivery wakes mobile devices
+ * reliably even when the browser/PWA is completely closed.
+ */
+export async function sendWebPushMessage(
   sub: PushSubscriptionRecord,
   vapid: VapidKeyPair,
-  ttlSeconds = 86400
+  payload?: WebPushPayload | null,
+  options?: {
+    ttlSeconds?: number;
+    urgency?: 'very-low' | 'low' | 'normal' | 'high';
+    topic?: string;
+  }
 ): Promise<{ ok: boolean; status: number; expired: boolean }> {
   const check = validatePushEndpoint(sub.endpoint);
   if (!check.valid || !check.endpoint || !check.origin) {
     return { ok: false, status: 400, expired: true };
   }
 
+  const ttlSeconds = Math.max(60, Math.min(86400 * 7, options?.ttlSeconds ?? 43200));
+  const urgency = options?.urgency || 'high';
+  const topic = sanitizeTopic(options?.topic || payload?.tag);
   const authHeader = createVapidAuthHeader(check.origin, vapid);
+
+  let bodyBuf: Buffer | null = null;
+  if (payload && sub.p256dh && sub.auth) {
+    try {
+      bodyBuf = encryptWebPushPayload(payload, sub.p256dh, sub.auth);
+    } catch {
+      bodyBuf = null;
+    }
+  }
+
+  const headers: Record<string, string> = {
+    TTL: String(ttlSeconds),
+    Urgency: urgency,
+    Authorization: authHeader,
+  };
+  if (topic) {
+    headers.Topic = topic;
+  }
+
+  if (bodyBuf) {
+    headers['Content-Encoding'] = 'aes128gcm';
+    headers['Content-Type'] = 'application/octet-stream';
+    headers['Content-Length'] = String(bodyBuf.length);
+  } else {
+    headers['Content-Length'] = '0';
+  }
+
   const res = await fetch(check.endpoint, {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(12000),
-    headers: {
-      TTL: String(ttlSeconds),
-      Urgency: 'normal',
-      Authorization: authHeader,
-      'Content-Length': '0',
-    },
+    headers,
+    body: bodyBuf ? new Uint8Array(bodyBuf) : undefined,
   });
 
   const expired = res.status === 404 || res.status === 410;
@@ -249,4 +371,21 @@ export async function sendWebPushWakeup(
     status: res.status,
     expired,
   };
+}
+
+/**
+ * Backwards-compatible wrapper that sends a high-urgency VAPID Web Push (with optional encrypted payload).
+ */
+export async function sendWebPushWakeup(
+  sub: PushSubscriptionRecord,
+  vapid: VapidKeyPair,
+  ttlSeconds = 43200,
+  payload?: WebPushPayload | null,
+  topic?: string
+): Promise<{ ok: boolean; status: number; expired: boolean }> {
+  return sendWebPushMessage(sub, vapid, payload, {
+    ttlSeconds,
+    urgency: 'high',
+    topic,
+  });
 }

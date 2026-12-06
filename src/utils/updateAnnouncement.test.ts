@@ -54,3 +54,17 @@ test('shouldAutoShowUpdateAnnouncement shows once per triggerId and respects ena
   const disabled = { ...active, enabled: false };
   assert.equal(shouldAutoShowUpdateAnnouncement(disabled, null), false);
 });
+
+test('DEFAULT_UPDATE_ANNOUNCEMENT is v2.6, disabled by default for scheduled activation, and includes avatars + streak freeze', () => {
+  assert.equal(DEFAULT_UPDATE_ANNOUNCEMENT.enabled, false);
+  assert.equal(DEFAULT_UPDATE_ANNOUNCEMENT.triggerId, 'v2.6-avatars-freeze');
+  const ids = DEFAULT_UPDATE_ANNOUNCEMENT.sections.map((s) => s.id);
+  assert.equal(ids.includes('veggie-avatars'), true);
+  assert.equal(ids.includes('streak-freeze'), true);
+  for (const sec of DEFAULT_UPDATE_ANNOUNCEMENT.sections) {
+    if (sec.imageUrl) {
+      assert.equal(isSafeUpdateImageUrl(sec.imageUrl), true);
+    }
+  }
+});
+

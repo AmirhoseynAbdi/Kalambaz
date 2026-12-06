@@ -7,10 +7,13 @@ import {
   Mail,
 } from 'lucide-react';
 import { getStreakTier, getStreakTierLabelFa, StreakTier } from '../utils/streakCalendar';
+import type { VeggieAvatarConfig } from '../types';
+import { VeggieAvatar } from './VeggieAvatar';
 
 interface HeaderProps {
   streak: number;
   username?: string;
+  avatar?: VeggieAvatarConfig;
   onOpenHelp: () => void;
   onOpenStats: () => void;
   onOpenSettings: () => void;
@@ -23,6 +26,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   streak,
   username,
+  avatar,
   onOpenHelp,
   onOpenStats,
   onOpenSettings,
@@ -172,14 +176,25 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onOpenProfile}
             aria-label={username ? `حساب کاربری ${username}` : 'ورود به حساب کاربری'}
-            className={`h-7 sm:h-9 w-7 sm:w-auto flex items-center justify-center gap-1 sm:px-2.5 rounded-lg sm:rounded-xl active:scale-95 transition-colors text-xs font-extrabold shrink-0 shadow-sm ${
+            className={`h-7 sm:h-9 ${
+              username ? 'px-1 sm:px-2' : 'w-7 sm:w-auto sm:px-2.5'
+            } flex items-center justify-center gap-1.5 rounded-lg sm:rounded-xl active:scale-95 transition-colors text-xs font-extrabold shrink-0 shadow-sm ${
               darkMode
                 ? 'bg-[#7e22ce] hover:bg-[#9333ea] text-white'
                 : 'bg-[#15803d] hover:bg-[#166534] text-white'
             }`}
             title={username ? `حساب: ${username}` : 'ورود / ثبت‌نام'}
           >
-            <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            {username ? (
+              <VeggieAvatar
+                config={avatar}
+                username={username}
+                size={22}
+                roundedClass="rounded-md ring-1 ring-white/30"
+              />
+            ) : (
+              <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            )}
             <span className="hidden sm:inline max-w-[72px] truncate">
               {username || 'ورود'}
             </span>
