@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import confetti from 'canvas-confetti';
-import { Megaphone, X, ExternalLink, CalendarDays, RotateCcw } from 'lucide-react';
+import { CalendarDays, RotateCcw } from 'lucide-react';
 import { DAILY_WORDS, ELIGIBLE_WORDS } from './data/wordLists';
 import {
   GameStatus,
@@ -53,9 +53,13 @@ import {
 } from './utils/api';
 import {
   fetchPublicGameConfig,
-  SiteAnnouncement,
   UpdateAnnouncementRecord,
 } from './utils/adminApi';
+import {
+  DEFAULT_AD_SLOTS,
+  EditableAdSlot,
+  normalizeAdSlots,
+} from './utils/adSlots';
 import {
   isPlayablePuzzleDate,
   formatJalaliDateLabel,
@@ -314,9 +318,8 @@ export default function App() {
     isDailyNotificationEnabled()
   );
 
-  // Live server announcement banner, recent update patch-notes & daily word overrides
-  const [siteAnnouncement, setSiteAnnouncement] = useState<SiteAnnouncement | null>(null);
-  const [announcementDismissed, setAnnouncementDismissed] = useState<boolean>(false);
+  // Live server 4-slot advertisements, recent update patch-notes & daily word overrides
+  const [adSlots, setAdSlots] = useState<EditableAdSlot[]>(DEFAULT_AD_SLOTS);
   const [updateAnnouncement, setUpdateAnnouncement] =
     useState<UpdateAnnouncementRecord | null>(null);
   const [isUpdateNotesOpen, setIsUpdateNotesOpen] = useState<boolean>(false);
@@ -335,8 +338,8 @@ export default function App() {
     fetchPublicGameConfig(activeDateKey).then((cfg) => {
       if (!active || !cfg) return;
 
-      if (cfg.announcement?.enabled && cfg.announcement.message) {
-        setSiteAnnouncement(cfg.announcement);
+      if (Array.isArray(cfg.adSlots) && cfg.adSlots.length === 4) {
+        setAdSlots(normalizeAdSlots(cfg.adSlots));
       }
 
       if (cfg.updateAnnouncement) {
@@ -1333,6 +1336,7 @@ export default function App() {
         <div className="lg:hidden mobile-landscape:hidden w-full shrink-0">
           <AdBanner
             position="top"
+            ads={adSlots}
             darkMode={settings.darkMode}
             onNotify={showToast}
             onOpenContact={() => setIsContactOpen(true)}
@@ -1340,10 +1344,11 @@ export default function App() {
         </div>
 
         <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[1fr_minmax(0,36rem)_1fr] items-center gap-1 sm:gap-3 xl:gap-6 mobile-landscape:gap-0 w-full min-h-0 py-0.5 sm:py-1 mobile-landscape:py-0.5">
-          {/* Desktop Right Ad Panel (2 stacked banners) */}
+          {/* Desktop Right Ad Panel (2 stacked banners: Slots 1 & 2) */}
           <DesktopSponsorPanel
             side="right"
             adIndices={[0, 1]}
+            ads={adSlots}
             darkMode={settings.darkMode}
             showAds={true}
             onOpenContact={() => setIsContactOpen(true)}
@@ -1352,54 +1357,6 @@ export default function App() {
 
           {/* Center Column: Vertical Stack on Portrait/Desktop, Side-by-Side Split on Mobile Landscape */}
           <main className="flex-1 flex flex-col items-center justify-between lg:justify-center lg:gap-5 mobile-landscape:grid mobile-landscape:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] mobile-landscape:items-center mobile-landscape:gap-2.5 mobile-landscape:max-w-none w-full max-w-xl mx-auto h-full min-h-0">
-            {/* Live Admin Announcement Banner */}
-            {siteAnnouncement?.enabled && siteAnnouncement.message && !announcementDismissed && (
-              <div
-                className={`w-full shrink-0 mb-1 mobile-landscape:col-span-2 mobile-landscape:mb-0 px-3 py-2 mobile-landscape:py-1 rounded-xl flex items-center justify-between gap-2 text-xs font-bold ${
-                  siteAnnouncement.tone === 'purple'
-                    ? settings.darkMode
-                      ? 'bg-purple-500/20 text-purple-200'
-                      : 'bg-purple-100 text-purple-900'
-                    : siteAnnouncement.tone === 'amber'
-                      ? settings.darkMode
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'bg-amber-100 text-amber-900'
-                      : siteAnnouncement.tone === 'sky'
-                        ? settings.darkMode
-                          ? 'bg-sky-500/20 text-sky-200'
-                          : 'bg-sky-100 text-sky-900'
-                        : settings.darkMode
-                          ? 'bg-emerald-500/20 text-emerald-200'
-                          : 'bg-emerald-100 text-emerald-900'
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Megaphone className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{siteAnnouncement.message}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {siteAnnouncement.linkUrl && siteAnnouncement.linkUrl.startsWith('https://') && (
-                    <a
-                      href={siteAnnouncement.linkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/15 hover:bg-black/25 transition-colors text-[11px]"
-                    >
-                      <span>مشاهده</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setAnnouncementDismissed(true)}
-                    className="p-1 rounded-lg hover:bg-black/15 transition-colors"
-                    aria-label="بستن اطلاعیه"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Archive Past-Puzzle Active Mode Banner */}
             {isArchiveMode && (
@@ -1483,6 +1440,7 @@ export default function App() {
               <div className="hidden mobile-landscape:block w-full">
                 <AdBanner
                   position="top"
+                  ads={adSlots}
                   darkMode={settings.darkMode}
                   onNotify={showToast}
                   onOpenContact={() => setIsContactOpen(true)}
@@ -1505,10 +1463,11 @@ export default function App() {
             </div>
           </main>
 
-          {/* Desktop Left Ad Panel (2 stacked banners) */}
+          {/* Desktop Left Ad Panel (2 stacked banners: Slots 3 & 4) */}
           <DesktopSponsorPanel
             side="left"
             adIndices={[2, 3]}
+            ads={adSlots}
             darkMode={settings.darkMode}
             showAds={true}
             onOpenContact={() => setIsContactOpen(true)}

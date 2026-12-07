@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Send,
   Gift,
   Sprout,
   Megaphone,
-  ExternalLink,
   Check,
   Search,
   Sparkles,
@@ -16,16 +15,27 @@ import {
   Image as ImageIcon,
   Power,
   RotateCcw,
+  Upload,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import {
   AdminPushStats,
   AdminReferralsData,
-  SiteAnnouncement,
+  EditableAdSlot,
   UpdateAnnouncementRecord,
   UpdateNoteSection,
   adminApi,
 } from '../../utils/adminApi';
+import {
+  AD_SLOT_THEMES,
+  AD_THEME_CLASSES,
+  AdSlotTheme,
+  DEFAULT_AD_SLOTS,
+  cloneDefaultAdSlots,
+} from '../../utils/adSlots';
 import { DEFAULT_UPDATE_ANNOUNCEMENT } from '../../utils/updateAnnouncement';
+import { AdBanner } from '../AdBanner';
 import { UpdateNotesModal } from '../Modals/UpdateNotesModal';
 import { AdminLang, AdminStrings, formatNum } from './adminI18n';
 
@@ -350,62 +360,75 @@ export const ReferralsModule: React.FC<ReferralsModuleProps> = ({
 };
 
 // ============================================================
-// 3. IN-GAME ANNOUNCEMENT BANNER EDITOR
+// 3. 4-SLOT ADVERTISEMENT MODULES & PATCH NOTES EDITOR
 // ============================================================
 interface AnnouncementsModuleProps {
   token: string;
-  initial: SiteAnnouncement | null;
+  initialAdSlots?: EditableAdSlot[] | null;
   initialUpdate?: UpdateAnnouncementRecord | null;
   darkMode: boolean;
   lang: AdminLang;
   t: AdminStrings;
-  onSaved: (next: SiteAnnouncement) => void;
+  onAdSlotsSaved?: (next: EditableAdSlot[]) => void;
   onUpdateSaved?: (next: UpdateAnnouncementRecord) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-const TONE_PREVIEW_STYLES: Record<
-  SiteAnnouncement['tone'],
-  { dark: string; light: string; swatch: string }
-> = {
-  emerald: {
-    dark: 'bg-emerald-500/20 text-emerald-200',
-    light: 'bg-emerald-100 text-emerald-900',
-    swatch: 'bg-emerald-500',
+const SLOT_POSITIONS: Array<{ fa: string; en: string; descFa: string; descEn: string }> = [
+  {
+    fa: 'جایگاه ۱ · راست بالا',
+    en: 'Slot 1 · Right Top',
+    descFa: 'ستون راست (بالا) در دسکتاپ + اسلاید ۱ موبایل',
+    descEn: 'Desktop Right Top + Mobile Slide 1',
   },
-  purple: {
-    dark: 'bg-purple-500/20 text-purple-200',
-    light: 'bg-purple-100 text-purple-900',
-    swatch: 'bg-purple-500',
+  {
+    fa: 'جایگاه ۲ · راست پایین',
+    en: 'Slot 2 · Right Bottom',
+    descFa: 'ستون راست (پایین) در دسکتاپ + اسلاید ۲ موبایل',
+    descEn: 'Desktop Right Bottom + Mobile Slide 2',
   },
-  amber: {
-    dark: 'bg-amber-500/20 text-amber-200',
-    light: 'bg-amber-100 text-amber-900',
-    swatch: 'bg-amber-500',
+  {
+    fa: 'جایگاه ۳ · چپ بالا',
+    en: 'Slot 3 · Left Top',
+    descFa: 'ستون چپ (بالا) در دسکتاپ + اسلاید ۳ موبایل',
+    descEn: 'Desktop Left Top + Mobile Slide 3',
   },
-  sky: {
-    dark: 'bg-sky-500/20 text-sky-200',
-    light: 'bg-sky-100 text-sky-900',
-    swatch: 'bg-sky-500',
+  {
+    fa: 'جایگاه ۴ · چپ پایین',
+    en: 'Slot 4 · Left Bottom',
+    descFa: 'ستون چپ (پایین) در دسکتاپ + اسلاید ۴ موبایل',
+    descEn: 'Desktop Left Bottom + Mobile Slide 4',
   },
+];
+
+const THEME_LABELS: Record<AdSlotTheme, { fa: string; en: string }> = {
+  emerald: { fa: 'سبز', en: 'Emerald' },
+  purple: { fa: 'بنفش', en: 'Purple' },
+  sky: { fa: 'آبی', en: 'Sky' },
+  amber: { fa: 'طلایی', en: 'Amber' },
 };
 
 export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   token,
-  initial,
+  initialAdSlots,
   initialUpdate,
   darkMode,
   lang,
   t,
-  onSaved,
+  onAdSlotsSaved,
   onUpdateSaved,
   onNotify,
 }) => {
-  const [enabled, setEnabled] = useState(Boolean(initial?.enabled));
-  const [message, setMessage] = useState(initial?.message || '');
-  const [linkUrl, setLinkUrl] = useState(initial?.linkUrl || '');
-  const [tone, setTone] = useState<SiteAnnouncement['tone']>(initial?.tone || 'emerald');
-  const [saving, setSaving] = useState(false);
+  const [adSlotsDraft, setAdSlotsDraft] = useState<EditableAdSlot[]>(() =>
+    initialAdSlots && initialAdSlots.length === 4
+      ? initialAdSlots.map((s) => ({ ...s }))
+      : cloneDefaultAdSlots()
+  );
+  const [activeSlotIdx, setActiveSlotIdx] = useState<number>(0);
+  const [savingAds, setSavingAds] = useState(false);
+  const [uploadingAdImage, setUploadingAdImage] = useState(false);
+  const [previewDarkMode, setPreviewDarkMode] = useState<boolean>(darkMode);
+  const adImageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Patch Notes / Recent Update Announcement state
   const [updateDraft, setUpdateDraft] = useState<UpdateAnnouncementRecord>(
@@ -416,19 +439,20 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   useEffect(() => {
-    if (initial) {
-      setEnabled(Boolean(initial.enabled));
-      setMessage(initial.message || '');
-      setLinkUrl(initial.linkUrl || '');
-      setTone(initial.tone || 'emerald');
+    if (initialAdSlots && initialAdSlots.length === 4) {
+      setAdSlotsDraft(initialAdSlots.map((s) => ({ ...s })));
     }
-  }, [initial]);
+  }, [initialAdSlots]);
 
   useEffect(() => {
     if (initialUpdate) {
       setUpdateDraft(initialUpdate);
     }
   }, [initialUpdate]);
+
+  useEffect(() => {
+    setPreviewDarkMode(darkMode);
+  }, [darkMode]);
 
   const cardBg = darkMode ? 'bg-[#141923]' : 'bg-white';
   const subBg = darkMode ? 'bg-[#1b2230]' : 'bg-[#f1f5f9]';
@@ -438,22 +462,81 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   const mutedText = darkMode ? 'text-slate-400' : 'text-slate-500';
   const headingText = darkMode ? 'text-white' : 'text-slate-900';
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const currentSlot = adSlotsDraft[activeSlotIdx] || DEFAULT_AD_SLOTS[0];
+  const currentPos = SLOT_POSITIONS[activeSlotIdx] || SLOT_POSITIONS[0];
+
+  const updateCurrentSlot = (patch: Partial<EditableAdSlot>) => {
+    setAdSlotsDraft((prev) =>
+      prev.map((slot, idx) => (idx === activeSlotIdx ? { ...slot, ...patch } : slot))
+    );
+  };
+
+  const handleResetCurrentSlot = () => {
+    const def = DEFAULT_AD_SLOTS[activeSlotIdx];
+    if (!def) return;
+    setAdSlotsDraft((prev) =>
+      prev.map((slot, idx) => (idx === activeSlotIdx ? { ...def } : slot))
+    );
+    onNotify(
+      lang === 'fa'
+        ? `جایگاه ${formatNum(activeSlotIdx + 1, lang)} به حالت پیش‌فرض بازگشت. برای اعمال نهایی روی دکمه ذخیره بزنید.`
+        : `Slot ${activeSlotIdx + 1} reset to default. Click Save to publish.`
+    );
+  };
+
+  const handleUploadAdImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      onNotify(
+        lang === 'fa' ? 'حجم تصویر نباید بیشتر از ۴ مگابایت باشد.' : 'Image must be under 4MB.',
+        true
+      );
+      return;
+    }
+    setUploadingAdImage(true);
     try {
-      const res = await adminApi.updateAnnouncement(token, {
-        enabled,
-        message: message.trim(),
-        linkUrl: linkUrl.trim(),
-        tone,
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
       });
-      onSaved(res.announcement);
-      onNotify(lang === 'fa' ? 'تنظیمات بنر اطلاع‌رسانی ذخیره شد!' : 'Announcement banner updated!');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const uploaded = await adminApi.uploadSocialMedia(token, {
+        dataBase64: base64,
+        mimeType: file.type || 'image/png',
+      });
+      updateCurrentSlot({ imageUrl: uploaded.mediaUrl });
+      onNotify(
+        lang === 'fa'
+          ? 'تصویر بنر آپلود شد! برای انتشار نهایی روی ذخیره بزنید.'
+          : 'Banner image uploaded! Click Save to publish.'
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to save banner.', true);
+      onNotify(err instanceof Error ? err.message : 'Failed to upload image.', true);
     } finally {
-      setSaving(false);
+      setUploadingAdImage(false);
+    }
+  };
+
+  const handleSaveAdSlots = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAds(true);
+    try {
+      const res = await adminApi.updateAdSlots(token, adSlotsDraft);
+      setAdSlotsDraft(res.adSlots.map((s) => ({ ...s })));
+      onAdSlotsSaved?.(res.adSlots);
+      onNotify(
+        lang === 'fa'
+          ? 'هر ۴ جایگاه تبلیغات با موفقیت ذخیره و در بازی به‌روز شد!'
+          : 'All 4 advertisement modules saved and updated live!'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save advertisement slots.', true);
+    } finally {
+      setSavingAds(false);
     }
   };
 
@@ -534,12 +617,8 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
     }));
   };
 
-  const previewToneCls = darkMode
-    ? TONE_PREVIEW_STYLES[tone].dark
-    : TONE_PREVIEW_STYLES[tone].light;
-
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-5xl">
       <div>
         <h2 className={`text-xl font-black tracking-tight flex items-center gap-2 ${headingText}`}>
           <Megaphone className="w-5 h-5 text-amber-400" />
@@ -547,6 +626,424 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
         </h2>
         <p className={`text-xs mt-1 ${mutedText}`}>{t.announcementSubtitle}</p>
       </div>
+
+      {/* ======================================================== */}
+      {/* 4 ADVERTISEMENT MODULES DIRECT EDITOR                    */}
+      {/* ======================================================== */}
+      <form
+        onSubmit={handleSaveAdSlots}
+        data-testid="admin-ad-slots-editor"
+        className={`rounded-2xl p-5 space-y-5 ${cardBg}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className={`text-base font-black ${headingText}`}>
+              {lang === 'fa' ? 'ویرایش مستقیم ۴ جایگاه تبلیغات بازی' : 'Edit the 4 Live Ad Modules'}
+            </h3>
+            <p className={`text-xs mt-0.5 ${mutedText}`}>
+              {lang === 'fa'
+                ? 'روی هر جایگاه کلیک کنید تا متن، رنگ، لینک، ایمیل یا تصویر همان کارت را تغییر دهید.'
+                : 'Select any of the 4 existing ad slots below to customize its content, theme, link, email, or image.'}
+            </p>
+          </div>
+          <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${subBg} ${mutedText}`}>
+            {lang === 'fa' ? 'بدون ساخت بنر اضافه' : 'Edits existing 4 slots'}
+          </span>
+        </div>
+
+        {/* 4-Slot Selector Grid */}
+        <div
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5"
+          role="tablist"
+          aria-label={lang === 'fa' ? 'انتخاب جایگاه تبلیغ' : 'Select ad slot'}
+        >
+          {adSlotsDraft.map((slot, idx) => {
+            const isSelected = idx === activeSlotIdx;
+            const pos = SLOT_POSITIONS[idx];
+            const swatch = AD_THEME_CLASSES[slot.theme]?.swatch || 'bg-emerald-500';
+            return (
+              <button
+                key={slot.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                data-testid={`admin-ad-slot-tab-${idx + 1}`}
+                onClick={() => setActiveSlotIdx(idx)}
+                className={`text-start p-3 rounded-xl border transition-all ${
+                  isSelected
+                    ? darkMode
+                      ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40'
+                      : 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500/30'
+                    : darkMode
+                      ? 'border-slate-800 bg-[#1b2230] hover:border-slate-700'
+                      : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5 mb-1">
+                  <span className={`text-[11px] font-black ${headingText}`}>
+                    {lang === 'fa' ? pos.fa : pos.en}
+                  </span>
+                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${swatch}`} />
+                </div>
+                <div className={`text-[11px] font-medium truncate ${mutedText}`}>
+                  {slot.icon} {slot.title}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Editor Form + Live Sidebar Preview */}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
+          {/* Form Fields for Active Slot */}
+          <div className={`rounded-2xl p-4 space-y-4 ${subBg}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-500/15">
+              <div>
+                <div className={`text-sm font-black ${headingText}`}>
+                  {lang === 'fa' ? currentPos.fa : currentPos.en}
+                </div>
+                <div className={`text-[11px] ${mutedText}`}>
+                  {lang === 'fa' ? currentPos.descFa : currentPos.descEn}
+                </div>
+              </div>
+
+              {/* Card Variant Toggle */}
+              <div className={`inline-flex rounded-xl p-1 ${cardBg}`}>
+                <button
+                  type="button"
+                  onClick={() => updateCurrentSlot({ variant: 'ad' })}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    currentSlot.variant === 'ad'
+                      ? 'bg-emerald-600 text-white'
+                      : `${mutedText} hover:opacity-80`
+                  }`}
+                >
+                  {lang === 'fa' ? 'کارت تبلیغاتی' : 'Sponsor / Ad'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateCurrentSlot({ variant: 'social' })}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                    currentSlot.variant === 'social'
+                      ? 'bg-sky-600 text-white'
+                      : `${mutedText} hover:opacity-80`
+                  }`}
+                >
+                  {lang === 'fa' ? 'شبکه‌های اجتماعی' : 'Official Socials'}
+                </button>
+              </div>
+            </div>
+
+            {/* Theme Swatches */}
+            <div>
+              <label className={`block text-[11px] font-bold mb-1.5 ${mutedText}`}>
+                {lang === 'fa' ? 'رنگ‌بندی کارت' : 'Card Color Theme'}
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {AD_SLOT_THEMES.map((themeKey) => {
+                  const active = currentSlot.theme === themeKey;
+                  return (
+                    <button
+                      key={themeKey}
+                      type="button"
+                      data-testid={`admin-ad-theme-${themeKey}`}
+                      onClick={() => updateCurrentSlot({ theme: themeKey })}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all ${
+                        active
+                          ? `${AD_THEME_CLASSES[themeKey].swatch} text-white shadow-xs`
+                          : `${cardBg} ${headingText}`
+                      }`}
+                    >
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          active ? 'bg-white' : AD_THEME_CLASSES[themeKey].swatch
+                        }`}
+                      />
+                      <span>{lang === 'fa' ? THEME_LABELS[themeKey].fa : THEME_LABELS[themeKey].en}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Badge + SubLabel + Icon */}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_92px] gap-3">
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'fa' ? 'برچسب رنگی بالا' : 'Top Badge'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={currentSlot.badgeText}
+                  onChange={(e) => updateCurrentSlot({ badgeText: e.target.value })}
+                  placeholder={lang === 'fa' ? 'مثلاً: اسپانسر ویژه' : 'e.g. Sponsored'}
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-bold outline-none ${cardBg} ${headingText}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'fa' ? 'زیربرچسب (اختیاری)' : 'Sub-label (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={currentSlot.subLabel}
+                  onChange={(e) => updateCurrentSlot({ subLabel: e.target.value })}
+                  placeholder={lang === 'fa' ? 'مثلاً: جایگاه آگهی' : 'e.g. Ad Slot'}
+                  className={`w-full px-3 py-2 rounded-xl text-xs outline-none ${cardBg} ${headingText}`}
+                />
+              </div>
+              <div>
+                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                  {lang === 'fa' ? 'آیکون' : 'Emoji'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={12}
+                  value={currentSlot.icon}
+                  onChange={(e) => updateCurrentSlot({ icon: e.target.value })}
+                  className={`w-full px-3 py-2 rounded-xl text-center text-sm outline-none ${cardBg} ${headingText}`}
+                />
+              </div>
+            </div>
+
+            {/* Title */}
+            <div>
+              <label
+                htmlFor="admin-ad-title-input"
+                className={`block text-[11px] font-bold mb-1 ${mutedText}`}
+              >
+                {lang === 'fa' ? 'عنوان کارت تبلیغ' : 'Card Headline'}
+              </label>
+              <input
+                id="admin-ad-title-input"
+                data-testid="admin-ad-title-input"
+                type="text"
+                required
+                maxLength={100}
+                value={currentSlot.title}
+                onChange={(e) => updateCurrentSlot({ title: e.target.value })}
+                placeholder={lang === 'fa' ? 'عنوان تبلیغ را وارد کنید…' : 'Enter headline...'}
+                className={`w-full px-3 py-2 rounded-xl text-xs font-extrabold outline-none ${cardBg} ${headingText}`}
+              />
+            </div>
+
+            {/* Tagline */}
+            <div>
+              <label
+                htmlFor="admin-ad-tagline-input"
+                className={`block text-[11px] font-bold mb-1 ${mutedText}`}
+              >
+                {lang === 'fa' ? 'توضیح کوتاه' : 'Description / Tagline'}
+              </label>
+              <textarea
+                id="admin-ad-tagline-input"
+                data-testid="admin-ad-tagline-input"
+                rows={2}
+                maxLength={220}
+                value={currentSlot.tagline}
+                onChange={(e) => updateCurrentSlot({ tagline: e.target.value })}
+                placeholder={lang === 'fa' ? 'متن کوتاه تبلیغ…' : 'Short description...'}
+                className={`w-full px-3 py-2 rounded-xl text-xs outline-none resize-none ${cardBg} ${headingText}`}
+              />
+            </div>
+
+            {currentSlot.variant === 'ad' && (
+              <>
+                {/* CTA Button Text + Destination URL */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="admin-ad-cta-input"
+                      className={`block text-[11px] font-bold mb-1 ${mutedText}`}
+                    >
+                      {lang === 'fa' ? 'متن دکمه' : 'Button Label'}
+                    </label>
+                    <input
+                      id="admin-ad-cta-input"
+                      data-testid="admin-ad-cta-input"
+                      type="text"
+                      maxLength={50}
+                      value={currentSlot.ctaText}
+                      onChange={(e) => updateCurrentSlot({ ctaText: e.target.value })}
+                      placeholder={lang === 'fa' ? 'مثلاً: مشاهده و خرید' : 'e.g. Visit Website'}
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-bold outline-none ${cardBg} ${headingText}`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-ad-link-input"
+                      className={`block text-[11px] font-bold mb-1 ${mutedText}`}
+                    >
+                      {lang === 'fa' ? 'لینک مقصد دکمه (اختیاری، https://)' : 'Button Link URL (Optional, https://)'}
+                    </label>
+                    <input
+                      id="admin-ad-link-input"
+                      data-testid="admin-ad-link-input"
+                      type="url"
+                      dir="ltr"
+                      value={currentSlot.linkUrl}
+                      onChange={(e) => updateCurrentSlot({ linkUrl: e.target.value })}
+                      placeholder="https://example.com"
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-mono outline-none ${cardBg} ${headingText}`}
+                    />
+                  </div>
+                </div>
+
+                {/* Contact Email */}
+                <div>
+                  <label
+                    htmlFor="admin-ad-email-input"
+                    className={`block text-[11px] font-bold mb-1 ${mutedText}`}
+                  >
+                    {lang === 'fa'
+                      ? 'ایمیل نمایش‌داده‌شده در کادر کارت (اختیاری — برای تبلیغ برندها خالی بگذارید)'
+                      : 'Displayed Contact Email (Optional — leave blank for external brand ads)'}
+                  </label>
+                  <input
+                    id="admin-ad-email-input"
+                    data-testid="admin-ad-email-input"
+                    type="text"
+                    dir="ltr"
+                    maxLength={120}
+                    value={currentSlot.contactEmail}
+                    onChange={(e) => updateCurrentSlot({ contactEmail: e.target.value })}
+                    placeholder="justhawkstuff@gmail.com"
+                    className={`w-full px-3 py-2 rounded-xl text-xs font-mono outline-none ${cardBg} ${headingText}`}
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Optional Banner Image Upload / URL */}
+            <div>
+              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
+                {lang === 'fa' ? 'تصویر بنر کارت (اختیاری)' : 'Card Banner Image (Optional)'}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={currentSlot.imageUrl}
+                  onChange={(e) => updateCurrentSlot({ imageUrl: e.target.value })}
+                  placeholder="https://... or upload"
+                  className={`flex-1 min-w-[180px] px-3 py-2 rounded-xl text-xs font-mono outline-none ${cardBg} ${headingText}`}
+                />
+                <input
+                  ref={adImageInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={handleUploadAdImage}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingAdImage}
+                  onClick={() => adImageInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
+                    darkMode
+                      ? 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-300'
+                      : 'bg-purple-100 hover:bg-purple-200 text-purple-800'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingAdImage
+                      ? lang === 'fa'
+                        ? 'در حال آپلود...'
+                        : 'Uploading...'
+                      : lang === 'fa'
+                        ? 'آپلود تصویر'
+                        : 'Upload'}
+                  </span>
+                </button>
+                {currentSlot.imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateCurrentSlot({ imageUrl: '' })}
+                    className="p-2 rounded-xl text-rose-400 hover:bg-rose-500/15"
+                    aria-label={lang === 'fa' ? 'حذف تصویر' : 'Remove image'}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Sticky Live Card Preview */}
+          <div className={`rounded-2xl p-4 space-y-3 ${subBg}`} data-testid="admin-ad-live-preview">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-xs font-extrabold ${headingText}`}>
+                {t.livePreviewLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewDarkMode((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${cardBg} ${mutedText}`}
+              >
+                {previewDarkMode ? <Sun className="w-3 h-3 text-amber-400" /> : <Moon className="w-3 h-3" />}
+                <span>
+                  {previewDarkMode
+                    ? lang === 'fa'
+                      ? 'تم روشن'
+                      : 'Light'
+                    : lang === 'fa'
+                      ? 'تم تاریک'
+                      : 'Dark'}
+                </span>
+              </button>
+            </div>
+
+            <div
+              dir="rtl"
+              className={`rounded-2xl p-3 transition-colors ${
+                previewDarkMode ? 'bg-[#120d1d]' : 'bg-[#f4f7f5]'
+              }`}
+            >
+              <AdBanner
+                position="sidebar"
+                adIndex={activeSlotIdx}
+                ads={adSlotsDraft}
+                darkMode={previewDarkMode}
+              />
+            </div>
+
+            <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+              {lang === 'fa'
+                ? 'این دقیقاً همان کارتی است که در ستون کناری دسکتاپ و اسلایدر موبایل نمایش داده می‌شود.'
+                : 'Exact live preview of how this module renders in the desktop sidebar and mobile carousel.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Save / Reset Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <button
+            type="submit"
+            disabled={savingAds}
+            data-testid="admin-save-ads-btn"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition-colors"
+          >
+            <Check className="w-4 h-4" />
+            <span>{savingAds ? t.saving : t.saveBannerBtn}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={savingAds}
+            onClick={handleResetCurrentSlot}
+            data-testid="admin-reset-slot-btn"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors ${subBg} ${mutedText} hover:opacity-90`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'fa' ? 'بازنشانی این جایگاه به پیش‌فرض' : 'Reset This Slot to Default'}
+            </span>
+          </button>
+        </div>
+      </form>
 
       {/* ======================================================== */}
       {/* RECENT UPDATE ANNOUNCEMENT (PATCH NOTES + LIVE PHOTOS)   */}
@@ -844,114 +1341,6 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
         darkMode={darkMode}
         isPreview={true}
       />
-
-      {/* ======================================================== */}
-      {/* TOP IN-GAME ANNOUNCEMENT BANNER                          */}
-      {/* ======================================================== */}
-      <form onSubmit={handleSave} className={`rounded-2xl p-5 space-y-4 ${cardBg}`}>
-        {/* Enable Toggle */}
-        <button
-          type="button"
-          onClick={() => setEnabled((v) => !v)}
-          className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-bold transition-colors ${
-            enabled
-              ? 'bg-emerald-500/20 text-emerald-400'
-              : darkMode
-                ? 'bg-[#1b2230] text-slate-300'
-                : 'bg-slate-100 text-slate-700'
-          }`}
-        >
-          <span>{t.enableBannerLabel}</span>
-          <span
-            className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
-              enabled ? 'bg-emerald-500 justify-end' : 'bg-slate-500/50 justify-start'
-            }`}
-          >
-            <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
-          </span>
-        </button>
-
-        {/* Message */}
-        <div>
-          <label className={`block text-xs font-bold mb-1.5 ${mutedText}`}>
-            {t.bannerMessageLabel}
-          </label>
-          <textarea
-            rows={3}
-            maxLength={280}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder={t.bannerMessagePlaceholder}
-            className={`w-full px-3.5 py-2.5 rounded-xl text-sm outline-none resize-none ${inputBg}`}
-          />
-          <div className={`text-[11px] text-end mt-1 tabular-nums ${mutedText}`}>
-            {formatNum(Array.from(message).length, lang)} / {formatNum(280, lang)}
-          </div>
-        </div>
-
-        {/* Optional Link */}
-        <div>
-          <label className={`block text-xs font-bold mb-1.5 ${mutedText}`}>
-            {t.bannerLinkLabel}
-          </label>
-          <input
-            type="url"
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            placeholder={t.bannerLinkPlaceholder}
-            dir="ltr"
-            className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-mono outline-none ${inputBg}`}
-          />
-        </div>
-
-        {/* Tone Selector */}
-        <div>
-          <label className={`block text-xs font-bold mb-2 ${mutedText}`}>{t.bannerToneLabel}</label>
-          <div className="flex flex-wrap gap-2">
-            {(['emerald', 'purple', 'amber', 'sky'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setTone(k)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold capitalize transition-all ${
-                  tone === k
-                    ? `${TONE_PREVIEW_STYLES[k].swatch} text-white`
-                    : darkMode
-                      ? 'bg-[#1b2230] text-slate-300'
-                      : 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                <span className={`w-2.5 h-2.5 rounded-full ${tone === k ? 'bg-white' : TONE_PREVIEW_STYLES[k].swatch}`} />
-                <span>{k}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Live Preview */}
-        <div className="pt-2">
-          <div className={`text-xs font-bold mb-2 ${mutedText}`}>{t.livePreviewLabel}</div>
-          <div className={`rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-bold ${previewToneCls}`}>
-            <div className="flex items-center gap-2 min-w-0">
-              <Megaphone className="w-4 h-4 shrink-0" />
-              <span className="truncate">{message.trim() || t.bannerMessagePlaceholder}</span>
-            </div>
-            {linkUrl.trim() && (
-              <span className="inline-flex items-center gap-1 shrink-0 underline">
-                <ExternalLink className="w-3.5 h-3.5" />
-              </span>
-            )}
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="px-5 py-2.5 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition-colors"
-        >
-          {saving ? t.saving : t.saveBannerBtn}
-        </button>
-      </form>
     </div>
   );
 };

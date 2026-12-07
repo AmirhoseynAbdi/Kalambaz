@@ -1,10 +1,11 @@
 import React from 'react';
 import { AdBanner } from './AdBanner';
-import { BANNER_ADS } from '../config/advertisements';
+import { DEFAULT_AD_SLOTS, EditableAdSlot } from '../utils/adSlots';
 
 interface DesktopSponsorPanelProps {
   side?: 'right' | 'left';
   adIndices?: [number, number];
+  ads?: EditableAdSlot[];
   darkMode: boolean;
   showAds: boolean;
   onOpenContact: () => void;
@@ -14,12 +15,15 @@ interface DesktopSponsorPanelProps {
 export const DesktopSponsorPanel: React.FC<DesktopSponsorPanelProps> = ({
   side = 'left',
   adIndices = [0, 1],
+  ads,
   darkMode,
   showAds,
   onOpenContact,
   onNotify,
 }) => {
-  if (!showAds || BANNER_ADS.length === 0) {
+  const activeAds = ads && ads.length > 0 ? ads : DEFAULT_AD_SLOTS;
+
+  if (!showAds || activeAds.length === 0) {
     return <div className="hidden lg:block" aria-hidden="true" />;
   }
 
@@ -34,7 +38,8 @@ export const DesktopSponsorPanel: React.FC<DesktopSponsorPanelProps> = ({
         <AdBanner
           key={`${side}-ad-${idx}-${slotPosition}`}
           position="sidebar"
-          adIndex={idx % BANNER_ADS.length}
+          adIndex={idx % activeAds.length}
+          ads={activeAds}
           darkMode={darkMode}
           onNotify={onNotify}
           onOpenContact={onOpenContact}
@@ -43,5 +48,3 @@ export const DesktopSponsorPanel: React.FC<DesktopSponsorPanelProps> = ({
     </aside>
   );
 };
-
-

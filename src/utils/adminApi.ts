@@ -3,8 +3,9 @@ import type {
   UpdateAnnouncementRecord,
   UpdateNoteSection,
 } from './updateAnnouncement';
+import type { EditableAdSlot, AdSlotTheme, AdSlotVariant } from './adSlots';
 
-export type { UpdateAnnouncementRecord, UpdateNoteSection };
+export type { UpdateAnnouncementRecord, UpdateNoteSection, EditableAdSlot, AdSlotTheme, AdSlotVariant };
 
 export interface SiteAnnouncement {
   enabled: boolean;
@@ -19,6 +20,7 @@ export interface PublicGameConfig {
   wordOverrides: { [len: number]: string };
   announcement: SiteAnnouncement;
   updateAnnouncement?: UpdateAnnouncementRecord;
+  adSlots?: EditableAdSlot[];
 }
 
 export interface AdminAuthStatus {
@@ -71,6 +73,7 @@ export interface AdminOverviewData {
   channels: SocialChannelReadiness;
   announcement: SiteAnnouncement;
   updateAnnouncement?: UpdateAnnouncementRecord;
+  adSlots?: EditableAdSlot[];
 }
 
 export interface AdminUserRecord {
@@ -449,4 +452,14 @@ export const adminApi = {
         body: updateAnnouncement || {},
       }
     ),
+
+  getAdSlots: (token: string) =>
+    requestAdmin<{ adSlots: EditableAdSlot[] }>('/api/admin/ads', { token }),
+
+  updateAdSlots: (token: string, adSlots: EditableAdSlot[]) =>
+    requestAdmin<{ ok: boolean; adSlots: EditableAdSlot[] }>('/api/admin/ads', {
+      method: 'PUT',
+      token,
+      body: { adSlots },
+    }),
 };

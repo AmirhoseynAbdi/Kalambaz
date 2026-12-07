@@ -21,6 +21,11 @@ import {
   type UpdateAnnouncementRecord,
   validateUpdateAnnouncementInput,
 } from '../utils/updateAnnouncement.ts';
+import {
+  cloneDefaultAdSlots,
+  type EditableAdSlot,
+  validateAdSlotsInput,
+} from '../utils/adSlots.ts';
 
 interface DailyWordEntry {
   id?: string;
@@ -732,6 +737,19 @@ export function getUpdateAnnouncement(db: Database.Database): UpdateAnnouncement
   return { ...DEFAULT_UPDATE_ANNOUNCEMENT };
 }
 
+export function getAdSlots(db: Database.Database): EditableAdSlot[] {
+  const raw = getSetting(db, 'ad_slots');
+  if (!raw) return cloneDefaultAdSlots();
+  try {
+    const parsed = JSON.parse(raw);
+    const check = validateAdSlotsInput(parsed);
+    if (check.valid && check.value) {
+      return check.value;
+    }
+  } catch {}
+  return cloneDefaultAdSlots();
+}
+
 export function validateWordOverrideInput(
   rawDateKey: unknown,
   rawWordLength: unknown,
@@ -1191,6 +1209,7 @@ export function registerAdminRoutes(
         wordOverrides,
         announcement: getAnnouncement(db),
         updateAnnouncement: getUpdateAnnouncement(db),
+        adSlots: getAdSlots(db),
       });
     } catch (err) {
       console.error('Game config error:', err);
@@ -1456,6 +1475,7 @@ export function registerAdminRoutes(
         channels: getSocialChannelReadiness(env, db),
         announcement: getAnnouncement(db),
         updateAnnouncement: getUpdateAnnouncement(db),
+        adSlots: getAdSlots(db),
       });
     } catch (err) {
       console.error('Admin overview error:', err);
@@ -2292,5 +2312,22 @@ export function registerAdminRoutes(
     }
     setSetting(db, 'update_announcement', JSON.stringify(check.value));
     res.json({ ok: true, updateAnnouncement: check.value });
+  });
+
+  // =========================================================
+  // 4-SLOT ADVERTISEMENT MODULES
+  // =========================================================
+  app.get('/api/admin/ads', requireAdminAuth, (_req, res) => {
+    res.json({ adSlots: getAdSlots(db) });
+  });
+
+  app.put('/api/admin/ads', requireAdminAuth, (req, res) => {
+    const check = validateAdSlotsInput(req.body);
+    if (!check.valid || !check.value) {
+      res.status(400).json({ error: check.error || 'Invalid advertisement slots payload.' });
+      return;
+    }
+    setSetting(db, 'ad_slots', JSON.stringify(check.value));
+    res.json({ ok: true, adSlots: check.value });
   });
 }

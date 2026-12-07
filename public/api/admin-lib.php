@@ -706,6 +706,171 @@ function getUpdateAnnouncementPhp(PDO $pdo): array {
     return getDefaultUpdateAnnouncementPhp();
 }
 
+function getDefaultAdSlotsPhp(): array {
+    return [
+        [
+            'id' => 'ad_slot_1',
+            'variant' => 'ad',
+            'theme' => 'emerald',
+            'badgeText' => 'پذیرش تبلیغات',
+            'subLabel' => 'جایگاه آگهی',
+            'icon' => '📣',
+            'title' => 'تبلیغات خود را به ما بسپارید',
+            'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
+            'ctaText' => 'سفارش تبلیغات',
+            'linkUrl' => '',
+            'contactEmail' => 'justhawkstuff@gmail.com',
+            'imageUrl' => '',
+        ],
+        [
+            'id' => 'ad_slot_2',
+            'variant' => 'ad',
+            'theme' => 'purple',
+            'badgeText' => 'پذیرش تبلیغات',
+            'subLabel' => 'جایگاه آگهی',
+            'icon' => '📣',
+            'title' => 'تبلیغات خود را به ما بسپارید',
+            'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
+            'ctaText' => 'سفارش تبلیغات',
+            'linkUrl' => '',
+            'contactEmail' => 'justhawkstuff@gmail.com',
+            'imageUrl' => '',
+        ],
+        [
+            'id' => 'ad_slot_3',
+            'variant' => 'social',
+            'theme' => 'sky',
+            'badgeText' => 'شبکه‌های اجتماعی',
+            'subLabel' => 'صفحات رسمی',
+            'icon' => '🥦',
+            'title' => 'کلمباز در تلگرام و ایکس',
+            'tagline' => 'چالش‌های روزانه، خبرهای تازه و دورهمی کلمبازها را دنبال کنید:',
+            'ctaText' => 'دنبال کردن',
+            'linkUrl' => '',
+            'contactEmail' => '',
+            'imageUrl' => '',
+        ],
+        [
+            'id' => 'ad_slot_4',
+            'variant' => 'ad',
+            'theme' => 'amber',
+            'badgeText' => 'پذیرش تبلیغات',
+            'subLabel' => 'جایگاه آگهی',
+            'icon' => '📣',
+            'title' => 'تبلیغات خود را به ما بسپارید',
+            'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
+            'ctaText' => 'سفارش تبلیغات',
+            'linkUrl' => '',
+            'contactEmail' => 'justhawkstuff@gmail.com',
+            'imageUrl' => '',
+        ],
+    ];
+}
+
+function isSafeAdLinkUrlPhp(string $url): bool {
+    $trimmed = trim($url);
+    if ($trimmed === '') return true;
+    if (strlen($trimmed) > 500) return false;
+    $parts = parse_url($trimmed);
+    return is_array($parts) && isset($parts['scheme']) && strtolower((string)$parts['scheme']) === 'https' && !empty($parts['host']);
+}
+
+function isSafeAdImageUrlPhp(string $url): bool {
+    $trimmed = trim($url);
+    if ($trimmed === '') return true;
+    if (strlen($trimmed) > 500) return false;
+    if (preg_match('#^/api/social/media/[a-f0-9]{32}\.(jpg|png|webp)$#i', $trimmed)) {
+        return true;
+    }
+    if (preg_match('#^/updates/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp)$#i', $trimmed) && strpos($trimmed, '..') === false) {
+        return true;
+    }
+    $parts = parse_url($trimmed);
+    return is_array($parts) && isset($parts['scheme']) && strtolower((string)$parts['scheme']) === 'https' && !empty($parts['host']);
+}
+
+function validateAdSlotsPhp($input): array {
+    $rawList = null;
+    if (is_array($input) && isset($input['adSlots']) && is_array($input['adSlots'])) {
+        $rawList = array_values($input['adSlots']);
+    } elseif (is_array($input) && isset($input[0]) && is_array($input[0])) {
+        $rawList = array_values($input);
+    }
+
+    if (!is_array($rawList) || count($rawList) !== 4) {
+        return ['valid' => false, 'error' => 'Exactly 4 advertisement slots are required.'];
+    }
+
+    $defaults = getDefaultAdSlotsPhp();
+    $allowedThemes = ['emerald', 'purple', 'sky', 'amber'];
+    $normalized = [];
+
+    for ($i = 0; $i < 4; $i++) {
+        $item = $rawList[$i];
+        if (!is_array($item)) {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' is invalid.'];
+        }
+        $def = $defaults[$i];
+
+        $variant = (isset($item['variant']) && $item['variant'] === 'social') ? 'social' : 'ad';
+        $rawTheme = isset($item['theme']) && is_string($item['theme']) ? trim($item['theme']) : $def['theme'];
+        $theme = in_array($rawTheme, $allowedThemes, true) ? $rawTheme : $def['theme'];
+
+        $title = isset($item['title']) && is_string($item['title']) ? mb_substr(trim($item['title']), 0, 100, 'UTF-8') : '';
+        if ($title === '') {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' requires a title.'];
+        }
+
+        $tagline = isset($item['tagline']) && is_string($item['tagline']) ? mb_substr(trim($item['tagline']), 0, 220, 'UTF-8') : '';
+        $badgeText = isset($item['badgeText']) && is_string($item['badgeText']) ? mb_substr(trim($item['badgeText']), 0, 40, 'UTF-8') : '';
+        if ($badgeText === '') $badgeText = $def['badgeText'];
+        $subLabel = isset($item['subLabel']) && is_string($item['subLabel']) ? mb_substr(trim($item['subLabel']), 0, 40, 'UTF-8') : '';
+        $icon = isset($item['icon']) && is_string($item['icon']) ? mb_substr(trim($item['icon']), 0, 12, 'UTF-8') : '';
+        if ($icon === '') $icon = $def['icon'];
+        $ctaText = isset($item['ctaText']) && is_string($item['ctaText']) ? mb_substr(trim($item['ctaText']), 0, 50, 'UTF-8') : '';
+        if ($ctaText === '') $ctaText = $def['ctaText'];
+        $linkUrl = isset($item['linkUrl']) && is_string($item['linkUrl']) ? trim($item['linkUrl']) : '';
+        $imageUrl = isset($item['imageUrl']) && is_string($item['imageUrl']) ? trim($item['imageUrl']) : '';
+        $contactEmail = isset($item['contactEmail']) && is_string($item['contactEmail']) ? mb_substr(trim($item['contactEmail']), 0, 120, 'UTF-8') : '';
+
+        if (!isSafeAdLinkUrlPhp($linkUrl)) {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' link URL must start with https://'];
+        }
+        if (!isSafeAdImageUrlPhp($imageUrl)) {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' image URL must be an https:// URL or an uploaded media path.'];
+        }
+
+        $normalized[] = [
+            'id' => 'ad_slot_' . ($i + 1),
+            'variant' => $variant,
+            'theme' => $theme,
+            'badgeText' => $badgeText,
+            'subLabel' => $subLabel,
+            'icon' => $icon,
+            'title' => $title,
+            'tagline' => $tagline,
+            'ctaText' => $ctaText,
+            'linkUrl' => $linkUrl,
+            'contactEmail' => $contactEmail,
+            'imageUrl' => $imageUrl,
+        ];
+    }
+
+    return ['valid' => true, 'value' => $normalized];
+}
+
+function getAdSlotsPhp(PDO $pdo): array {
+    $raw = getAppSettingPhp($pdo, 'ad_slots');
+    if ($raw === null) return getDefaultAdSlotsPhp();
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded)) return getDefaultAdSlotsPhp();
+    $check = validateAdSlotsPhp($decoded);
+    if ($check['valid']) {
+        return $check['value'];
+    }
+    return getDefaultAdSlotsPhp();
+}
+
 function validateWordOverridePhp($rawDateKey, $rawWordLength, $rawWord, $rawNote = ''): array {
     $dateKey = is_string($rawDateKey) ? trim($rawDateKey) : '';
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateKey)) {
@@ -1040,6 +1205,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             'wordOverrides' => count($overrides) > 0 ? $overrides : new stdClass(),
             'announcement' => getAnnouncementPhp($pdo),
             'updateAnnouncement' => getUpdateAnnouncementPhp($pdo),
+            'adSlots' => getAdSlotsPhp($pdo),
         ]);
     }
 
@@ -1247,6 +1413,7 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
             'channels' => getSocialChannelReadinessPhp($pdo, $mergedConfig),
             'announcement' => getAnnouncementPhp($pdo),
             'updateAnnouncement' => getUpdateAnnouncementPhp($pdo),
+            'adSlots' => getAdSlotsPhp($pdo),
         ]);
     }
 
@@ -1846,6 +2013,20 @@ function handleAdminAndConfigRoutes(PDO $pdo, string $engine, string $route, str
         }
         setAppSettingPhp($pdo, $engine, 'update_announcement', json_encode($check['value'], JSON_UNESCAPED_UNICODE));
         sendJson(200, ['ok' => true, 'updateAnnouncement' => $check['value']]);
+    }
+
+    // 4-SLOT ADVERTISEMENT MODULES
+    if ($route === 'admin/ads' && $method === 'GET') {
+        sendJson(200, ['adSlots' => getAdSlotsPhp($pdo)]);
+    }
+
+    if ($route === 'admin/ads' && $method === 'PUT') {
+        $check = validateAdSlotsPhp($body);
+        if (!$check['valid']) {
+            sendJson(400, ['error' => $check['error']]);
+        }
+        setAppSettingPhp($pdo, $engine, 'ad_slots', json_encode($check['value'], JSON_UNESCAPED_UNICODE));
+        sendJson(200, ['ok' => true, 'adSlots' => $check['value']]);
     }
 
     sendJson(404, ['error' => 'Admin API route not found.']);

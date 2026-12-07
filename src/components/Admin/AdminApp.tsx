@@ -27,11 +27,12 @@ import {
   AdminSocialPost,
   AdminUserRecord,
   DailyWordRow,
-  SiteAnnouncement,
+  EditableAdSlot,
   UpdateAnnouncementRecord,
   SocialChannelReadiness,
   adminApi,
 } from '../../utils/adminApi';
+import { cloneDefaultAdSlots } from '../../utils/adSlots';
 import { ADMIN_I18N, AdminLang, AdminSection } from './adminI18n';
 import { OverviewModule } from './OverviewModule';
 import { UsersModule } from './UsersModule';
@@ -94,7 +95,7 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
   const [dailyWordsRows, setDailyWordsRows] = useState<DailyWordRow[]>([]);
   const [pushStats, setPushStats] = useState<AdminPushStats | null>(null);
   const [referrals, setReferrals] = useState<AdminReferralsData | null>(null);
-  const [announcement, setAnnouncement] = useState<SiteAnnouncement | null>(null);
+  const [adSlots, setAdSlots] = useState<EditableAdSlot[]>(() => cloneDefaultAdSlots());
   const [updateAnnouncement, setUpdateAnnouncement] =
     useState<UpdateAnnouncementRecord | null>(null);
 
@@ -144,7 +145,9 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
           const data = await adminApi.getOverview(token);
           setOverview(data);
           setSocialChannels(data.channels);
-          setAnnouncement(data.announcement);
+          if (Array.isArray(data.adSlots) && data.adSlots.length === 4) {
+            setAdSlots(data.adSlots);
+          }
           if (data.updateAnnouncement) {
             setUpdateAnnouncement(data.updateAnnouncement);
           }
@@ -173,11 +176,11 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
           const res = await adminApi.getReferrals(token);
           setReferrals(res);
         } else if (section === 'announcement') {
-          const [res, updRes] = await Promise.all([
-            adminApi.getAnnouncement(token),
+          const [adsRes, updRes] = await Promise.all([
+            adminApi.getAdSlots(token),
             adminApi.getUpdateAnnouncement(token),
           ]);
-          setAnnouncement(res.announcement);
+          setAdSlots(adsRes.adSlots);
           setUpdateAnnouncement(updRes.updateAnnouncement);
         }
       } catch (err: any) {
@@ -705,14 +708,14 @@ export const AdminApp: React.FC<AdminAppProps> = ({ onNavigateToGame }) => {
           {activeSection === 'announcement' && (
             <AnnouncementsModule
               token={adminToken}
-              initial={announcement}
+              initialAdSlots={adSlots}
               initialUpdate={updateAnnouncement}
               darkMode={darkMode}
               lang={lang}
               t={t}
-              onSaved={(next) => {
-                setAnnouncement(next);
-                setOverview((prev) => (prev ? { ...prev, announcement: next } : prev));
+              onAdSlotsSaved={(next) => {
+                setAdSlots(next);
+                setOverview((prev) => (prev ? { ...prev, adSlots: next } : prev));
               }}
               onUpdateSaved={(next) => {
                 setUpdateAnnouncement(next);
