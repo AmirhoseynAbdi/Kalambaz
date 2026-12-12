@@ -18,6 +18,10 @@ import {
   Upload,
   Sun,
   Moon,
+  Ban,
+  SlidersHorizontal,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 import {
   AdminPushStats,
@@ -28,14 +32,20 @@ import {
   adminApi,
 } from '../../utils/adminApi';
 import {
+  AD_SLOT_ICON_KEYS,
   AD_SLOT_THEMES,
   AD_THEME_CLASSES,
   AdSlotTheme,
   DEFAULT_AD_SLOTS,
+  DEFAULT_BG_OVERLAY_OPACITY,
+  DEFAULT_BG_POS_X,
+  DEFAULT_BG_POS_Y,
+  DEFAULT_BG_SCALE,
   cloneDefaultAdSlots,
 } from '../../utils/adSlots';
 import { DEFAULT_UPDATE_ANNOUNCEMENT } from '../../utils/updateAnnouncement';
 import { AdBanner } from '../AdBanner';
+import { AD_ICON_META, AdSlotIcon } from '../AdSlotIcon';
 import { UpdateNotesModal } from '../Modals/UpdateNotesModal';
 import { AdminLang, AdminStrings, formatNum } from './adminI18n';
 
@@ -426,9 +436,11 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
   );
   const [activeSlotIdx, setActiveSlotIdx] = useState<number>(0);
   const [savingAds, setSavingAds] = useState(false);
-  const [uploadingAdImage, setUploadingAdImage] = useState(false);
+  const [uploadingSlotTarget, setUploadingSlotTarget] = useState<'icon' | 'bg' | null>(null);
   const [previewDarkMode, setPreviewDarkMode] = useState<boolean>(darkMode);
-  const adImageInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewLayout, setPreviewLayout] = useState<'sidebar' | 'mobile'>('sidebar');
+  const adIconInputRef = useRef<HTMLInputElement | null>(null);
+  const adBgInputRef = useRef<HTMLInputElement | null>(null);
 
   // Patch Notes / Recent Update Announcement state
   const [updateDraft, setUpdateDraft] = useState<UpdateAnnouncementRecord>(
@@ -484,7 +496,10 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
     );
   };
 
-  const handleUploadAdImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadSlotMedia = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'icon' | 'bg'
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -495,7 +510,7 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
       );
       return;
     }
-    setUploadingAdImage(true);
+    setUploadingSlotTarget(target);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -508,16 +523,25 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
         dataBase64: base64,
         mimeType: file.type || 'image/png',
       });
-      updateCurrentSlot({ imageUrl: uploaded.mediaUrl });
-      onNotify(
-        lang === 'fa'
-          ? 'تصویر بنر آپلود شد! برای انتشار نهایی روی ذخیره بزنید.'
-          : 'Banner image uploaded! Click Save to publish.'
-      );
+      if (target === 'icon') {
+        updateCurrentSlot({ iconImageUrl: uploaded.mediaUrl, imageUrl: '' });
+        onNotify(
+          lang === 'fa'
+            ? 'آیکون سفارشی آپلود شد! برای انتشار نهایی روی ذخیره بزنید.'
+            : 'Custom icon uploaded! Click Save to publish.'
+        );
+      } else {
+        updateCurrentSlot({ bgImageUrl: uploaded.mediaUrl });
+        onNotify(
+          lang === 'fa'
+            ? 'تصویر پس‌زمینه آپلود شد! می‌توانید کادربندی را تنظیم کنید و ذخیره بزنید.'
+            : 'Background image uploaded! Adjust framing below and click Save.'
+        );
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to upload image.', true);
     } finally {
-      setUploadingAdImage(false);
+      setUploadingSlotTarget(null);
     }
   };
 
@@ -685,8 +709,15 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
                   </span>
                   <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${swatch}`} />
                 </div>
-                <div className={`text-[11px] font-medium truncate ${mutedText}`}>
-                  {slot.icon} {slot.title}
+                <div className={`flex items-center gap-1.5 text-[11px] font-medium min-w-0 ${mutedText}`}>
+                  <AdSlotIcon
+                    icon={slot.icon}
+                    iconImageUrl={slot.iconImageUrl}
+                    alt=""
+                    className="w-3.5 h-3.5 shrink-0"
+                    imgClassName="w-3.5 h-3.5 rounded-sm object-cover shrink-0"
+                  />
+                  <span className="truncate">{slot.title}</span>
                 </div>
               </button>
             );
@@ -766,8 +797,8 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
               </div>
             </div>
 
-            {/* Badge + SubLabel + Icon */}
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_92px] gap-3">
+            {/* Badge + SubLabel */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
                   {lang === 'fa' ? 'برچسب رنگی بالا' : 'Top Badge'}
@@ -794,17 +825,110 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
                   className={`w-full px-3 py-2 rounded-xl text-xs outline-none ${cardBg} ${headingText}`}
                 />
               </div>
-              <div>
-                <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
-                  {lang === 'fa' ? 'آیکون' : 'Emoji'}
+            </div>
+
+            {/* Vector Icon Picker + Optional Custom Icon Upload */}
+            <div className={`rounded-xl p-3.5 space-y-3 ${cardBg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className={`text-[11px] font-extrabold ${headingText}`}>
+                  {lang === 'fa' ? 'آیکون کارت تبلیغ (وکتور یا لوگوی سفارشی)' : 'Ad Banner Icon (Vector or Custom Logo)'}
                 </label>
+                {currentSlot.iconImageUrl && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400">
+                    {lang === 'fa' ? 'لوگوی سفارشی فعال' : 'Custom Icon Active'}
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="grid grid-cols-5 sm:grid-cols-7 md:grid-cols-10 gap-1.5"
+                role="radiogroup"
+                aria-label={lang === 'fa' ? 'انتخاب آیکون بنر' : 'Select banner icon'}
+              >
+                {AD_SLOT_ICON_KEYS.map((iconKey) => {
+                  const meta = AD_ICON_META[iconKey];
+                  const IconComp = meta.Icon;
+                  const isSelected = !currentSlot.iconImageUrl && currentSlot.icon === iconKey;
+                  return (
+                    <button
+                      key={iconKey}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      title={lang === 'fa' ? meta.fa : meta.en}
+                      aria-label={lang === 'fa' ? meta.fa : meta.en}
+                      data-testid={`admin-ad-icon-${iconKey}`}
+                      onClick={() => updateCurrentSlot({ icon: iconKey, iconImageUrl: '', imageUrl: '' })}
+                      className={`h-9 rounded-xl flex items-center justify-center transition-all ${
+                        isSelected
+                          ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-400/50'
+                          : `${subBg} ${mutedText} hover:opacity-90`
+                      }`}
+                    >
+                      {IconComp ? (
+                        <IconComp className="w-4 h-4" />
+                      ) : (
+                        <Ban className="w-4 h-4 opacity-70" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Icon / Brand Logo Upload */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input
                   type="text"
-                  maxLength={12}
-                  value={currentSlot.icon}
-                  onChange={(e) => updateCurrentSlot({ icon: e.target.value })}
-                  className={`w-full px-3 py-2 rounded-xl text-center text-sm outline-none ${cardBg} ${headingText}`}
+                  dir="ltr"
+                  value={currentSlot.iconImageUrl}
+                  onChange={(e) => updateCurrentSlot({ iconImageUrl: e.target.value, imageUrl: '' })}
+                  placeholder={
+                    lang === 'fa'
+                      ? 'یا لینک لوگوی سفارشی (https://...) را وارد کنید'
+                      : 'Or paste custom icon/logo URL (https://...)'
+                  }
+                  className={`flex-1 min-w-[160px] px-3 py-1.5 rounded-xl text-[11px] font-mono outline-none ${subBg} ${headingText}`}
                 />
+                <input
+                  ref={adIconInputRef}
+                  data-testid="admin-ad-icon-file-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleUploadSlotMedia(e, 'icon')}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingSlotTarget !== null}
+                  data-testid="admin-ad-icon-upload-btn"
+                  onClick={() => adIconInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                    darkMode
+                      ? 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-300'
+                      : 'bg-sky-100 hover:bg-sky-200 text-sky-800'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {uploadingSlotTarget === 'icon'
+                      ? lang === 'fa'
+                        ? 'در حال آپلود...'
+                        : 'Uploading...'
+                      : lang === 'fa'
+                        ? 'آپلود آیکون/لوگو'
+                        : 'Upload Icon'}
+                  </span>
+                </button>
+                {currentSlot.iconImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => updateCurrentSlot({ iconImageUrl: '' })}
+                    className="p-1.5 rounded-xl text-rose-400 hover:bg-rose-500/15"
+                    aria-label={lang === 'fa' ? 'حذف آیکون سفارشی' : 'Remove custom icon'}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -916,31 +1040,64 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
               </>
             )}
 
-            {/* Optional Banner Image Upload / URL */}
-            <div>
-              <label className={`block text-[11px] font-bold mb-1 ${mutedText}`}>
-                {lang === 'fa' ? 'تصویر بنر کارت (اختیاری)' : 'Card Banner Image (Optional)'}
-              </label>
+            {/* Uploadable & Adjustable Card Background */}
+            <div className={`rounded-xl p-3.5 space-y-3 ${cardBg}`} data-testid="admin-ad-bg-controls">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className={`text-[11px] font-extrabold flex items-center gap-1.5 ${headingText}`}>
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-purple-400" />
+                  <span>
+                    {lang === 'fa'
+                      ? 'تصویر پس‌زمینه کارت تبلیغ (قابل آپلود و تنظیم)'
+                      : 'Ad Banner Background (Uploadable & Adjustable)'}
+                  </span>
+                </label>
+                {currentSlot.bgImageUrl && (
+                  <button
+                    type="button"
+                    data-testid="admin-ad-bg-reset-framing-btn"
+                    onClick={() =>
+                      updateCurrentSlot({
+                        bgPosX: DEFAULT_BG_POS_X,
+                        bgPosY: DEFAULT_BG_POS_Y,
+                        bgScale: DEFAULT_BG_SCALE,
+                        bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg ${subBg} ${mutedText} hover:opacity-90`}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{lang === 'fa' ? 'بازنشانی کادربندی' : 'Reset Framing'}</span>
+                  </button>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   dir="ltr"
-                  value={currentSlot.imageUrl}
-                  onChange={(e) => updateCurrentSlot({ imageUrl: e.target.value })}
-                  placeholder="https://... or upload"
-                  className={`flex-1 min-w-[180px] px-3 py-2 rounded-xl text-xs font-mono outline-none ${cardBg} ${headingText}`}
+                  data-testid="admin-ad-bg-url-input"
+                  value={currentSlot.bgImageUrl}
+                  onChange={(e) => updateCurrentSlot({ bgImageUrl: e.target.value })}
+                  placeholder={
+                    lang === 'fa'
+                      ? 'آدرس تصویر پس‌زمینه (https://...) یا آپلود کنید'
+                      : 'Background image URL (https://...) or upload'
+                  }
+                  className={`flex-1 min-w-[170px] px-3 py-2 rounded-xl text-xs font-mono outline-none ${subBg} ${headingText}`}
                 />
                 <input
-                  ref={adImageInputRef}
+                  ref={adBgInputRef}
+                  data-testid="admin-ad-bg-file-input"
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={handleUploadAdImage}
+                  onChange={(e) => void handleUploadSlotMedia(e, 'bg')}
                 />
                 <button
                   type="button"
-                  disabled={uploadingAdImage}
-                  onClick={() => adImageInputRef.current?.click()}
+                  disabled={uploadingSlotTarget !== null}
+                  data-testid="admin-ad-bg-upload-btn"
+                  onClick={() => adBgInputRef.current?.click()}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${
                     darkMode
                       ? 'bg-purple-500/20 hover:bg-purple-500/30 text-purple-300'
@@ -949,51 +1106,175 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>
-                    {uploadingAdImage
+                    {uploadingSlotTarget === 'bg'
                       ? lang === 'fa'
                         ? 'در حال آپلود...'
                         : 'Uploading...'
                       : lang === 'fa'
-                        ? 'آپلود تصویر'
-                        : 'Upload'}
+                        ? 'آپلود پس‌زمینه'
+                        : 'Upload Background'}
                   </span>
                 </button>
-                {currentSlot.imageUrl && (
+                {currentSlot.bgImageUrl && (
                   <button
                     type="button"
-                    onClick={() => updateCurrentSlot({ imageUrl: '' })}
+                    data-testid="admin-ad-bg-clear-btn"
+                    onClick={() => updateCurrentSlot({ bgImageUrl: '' })}
                     className="p-2 rounded-xl text-rose-400 hover:bg-rose-500/15"
-                    aria-label={lang === 'fa' ? 'حذف تصویر' : 'Remove image'}
+                    aria-label={lang === 'fa' ? 'حذف پس‌زمینه' : 'Remove background'}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
+
+              {currentSlot.bgImageUrl.trim() && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                      <label htmlFor="admin-ad-bg-scale" className={mutedText}>
+                        {lang === 'fa' ? 'بزرگ‌نمایی (Zoom)' : 'Zoom / Scale'}
+                      </label>
+                      <span className={`font-mono tabular-nums ${headingText}`}>
+                        {formatNum(currentSlot.bgScale, lang)}%
+                      </span>
+                    </div>
+                    <input
+                      id="admin-ad-bg-scale"
+                      data-testid="admin-ad-bg-scale-slider"
+                      type="range"
+                      min={100}
+                      max={220}
+                      step={5}
+                      value={currentSlot.bgScale}
+                      onChange={(e) => updateCurrentSlot({ bgScale: Number(e.target.value) })}
+                      className="w-full accent-purple-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                      <label htmlFor="admin-ad-bg-overlay" className={mutedText}>
+                        {lang === 'fa' ? 'تیرگی لایه روی عکس' : 'Overlay Darkness'}
+                      </label>
+                      <span className={`font-mono tabular-nums ${headingText}`}>
+                        {formatNum(currentSlot.bgOverlayOpacity, lang)}%
+                      </span>
+                    </div>
+                    <input
+                      id="admin-ad-bg-overlay"
+                      data-testid="admin-ad-bg-overlay-slider"
+                      type="range"
+                      min={0}
+                      max={85}
+                      step={5}
+                      value={currentSlot.bgOverlayOpacity}
+                      onChange={(e) =>
+                        updateCurrentSlot({ bgOverlayOpacity: Number(e.target.value) })
+                      }
+                      className="w-full accent-purple-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                      <label htmlFor="admin-ad-bg-posx" className={mutedText}>
+                        {lang === 'fa' ? 'موقعیت افقی (X)' : 'Horizontal Position (X)'}
+                      </label>
+                      <span className={`font-mono tabular-nums ${headingText}`}>
+                        {formatNum(currentSlot.bgPosX, lang)}%
+                      </span>
+                    </div>
+                    <input
+                      id="admin-ad-bg-posx"
+                      data-testid="admin-ad-bg-posx-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={currentSlot.bgPosX}
+                      onChange={(e) => updateCurrentSlot({ bgPosX: Number(e.target.value) })}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                      <label htmlFor="admin-ad-bg-posy" className={mutedText}>
+                        {lang === 'fa' ? 'موقعیت عمودی (Y)' : 'Vertical Position (Y)'}
+                      </label>
+                      <span className={`font-mono tabular-nums ${headingText}`}>
+                        {formatNum(currentSlot.bgPosY, lang)}%
+                      </span>
+                    </div>
+                    <input
+                      id="admin-ad-bg-posy"
+                      data-testid="admin-ad-bg-posy-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={currentSlot.bgPosY}
+                      onChange={(e) => updateCurrentSlot({ bgPosY: Number(e.target.value) })}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Sticky Live Card Preview */}
-          <div className={`rounded-2xl p-4 space-y-3 ${subBg}`} data-testid="admin-ad-live-preview">
+          <div
+            className={`rounded-2xl p-4 space-y-3 lg:sticky lg:top-20 ${subBg}`}
+            data-testid="admin-ad-live-preview"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className={`text-xs font-extrabold ${headingText}`}>
                 {t.livePreviewLabel}
               </span>
-              <button
-                type="button"
-                onClick={() => setPreviewDarkMode((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${cardBg} ${mutedText}`}
-              >
-                {previewDarkMode ? <Sun className="w-3 h-3 text-amber-400" /> : <Moon className="w-3 h-3" />}
-                <span>
-                  {previewDarkMode
-                    ? lang === 'fa'
-                      ? 'تم روشن'
-                      : 'Light'
-                    : lang === 'fa'
-                      ? 'تم تاریک'
-                      : 'Dark'}
-                </span>
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewLayout((v) => (v === 'sidebar' ? 'mobile' : 'sidebar'))
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold ${cardBg} ${mutedText}`}
+                  title={lang === 'fa' ? 'تغییر پیش‌نمایش دسکتاپ/موبایل' : 'Toggle desktop/mobile preview'}
+                >
+                  {previewLayout === 'sidebar' ? (
+                    <>
+                      <Smartphone className="w-3 h-3 text-sky-400" />
+                      <span>{lang === 'fa' ? 'موبایل' : 'Mobile'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Monitor className="w-3 h-3 text-emerald-400" />
+                      <span>{lang === 'fa' ? 'دسکتاپ' : 'Desktop'}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDarkMode((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold ${cardBg} ${mutedText}`}
+                >
+                  {previewDarkMode ? (
+                    <Sun className="w-3 h-3 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3 h-3" />
+                  )}
+                  <span>
+                    {previewDarkMode
+                      ? lang === 'fa'
+                        ? 'روشن'
+                        : 'Light'
+                      : lang === 'fa'
+                        ? 'تاریک'
+                        : 'Dark'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div
@@ -1003,7 +1284,7 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
               }`}
             >
               <AdBanner
-                position="sidebar"
+                position={previewLayout === 'sidebar' ? 'sidebar' : 'top'}
                 adIndex={activeSlotIdx}
                 ads={adSlotsDraft}
                 darkMode={previewDarkMode}
@@ -1012,8 +1293,8 @@ export const AnnouncementsModule: React.FC<AnnouncementsModuleProps> = ({
 
             <p className={`text-[11px] leading-relaxed ${mutedText}`}>
               {lang === 'fa'
-                ? 'این دقیقاً همان کارتی است که در ستون کناری دسکتاپ و اسلایدر موبایل نمایش داده می‌شود.'
-                : 'Exact live preview of how this module renders in the desktop sidebar and mobile carousel.'}
+                ? 'تغییرات آیکون، پس‌زمینه و اسلایدرهای کادربندی به‌صورت لحظه‌ای در همین پیش‌نمایش نمایش داده می‌شوند.'
+                : 'Icon, background image, and framing slider adjustments update this live preview in real time.'}
             </p>
           </div>
         </div>

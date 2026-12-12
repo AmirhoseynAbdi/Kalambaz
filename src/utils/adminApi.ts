@@ -3,9 +3,21 @@ import type {
   UpdateAnnouncementRecord,
   UpdateNoteSection,
 } from './updateAnnouncement';
-import type { EditableAdSlot, AdSlotTheme, AdSlotVariant } from './adSlots';
+import type {
+  EditableAdSlot,
+  AdSlotTheme,
+  AdSlotVariant,
+  AdSlotIconKey,
+} from './adSlots';
 
-export type { UpdateAnnouncementRecord, UpdateNoteSection, EditableAdSlot, AdSlotTheme, AdSlotVariant };
+export type {
+  UpdateAnnouncementRecord,
+  UpdateNoteSection,
+  EditableAdSlot,
+  AdSlotTheme,
+  AdSlotVariant,
+  AdSlotIconKey,
+};
 
 export interface SiteAnnouncement {
   enabled: boolean;

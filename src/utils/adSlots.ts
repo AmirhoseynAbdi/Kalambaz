@@ -1,6 +1,7 @@
 /**
- * Pure, Node v22 ESM-safe configuration, theme presets, and validation
- * for the 4 Advertisement / Sponsor Modules in Kalambaz (کلمباز).
+ * Pure, Node v22 ESM-safe configuration, icon catalog, theme presets,
+ * background framing defaults, and strict validation for the
+ * 4 Advertisement / Sponsor Modules in Kalambaz (کلمباز).
  *
  * Slot positions on desktop:
  *  - Index 0: Right Sidebar · Top    (default: Emerald Ad Slot)
@@ -14,19 +15,49 @@
 export type AdSlotTheme = 'emerald' | 'purple' | 'sky' | 'amber';
 export type AdSlotVariant = 'ad' | 'social';
 
+export const AD_SLOT_ICON_KEYS = [
+  'megaphone',
+  'sprout',
+  'sparkles',
+  'shopping-bag',
+  'gift',
+  'coffee',
+  'star',
+  'flame',
+  'rocket',
+  'heart',
+  'crown',
+  'globe',
+  'percent',
+  'tag',
+  'award',
+  'zap',
+  'music',
+  'gamepad',
+  'none',
+] as const;
+
+export type AdSlotIconKey = (typeof AD_SLOT_ICON_KEYS)[number];
+
 export interface EditableAdSlot {
   id: string;
   variant: AdSlotVariant;
   theme: AdSlotTheme;
   badgeText: string;
   subLabel: string;
-  icon: string;
+  icon: AdSlotIconKey;
+  iconImageUrl: string;
   title: string;
   tagline: string;
   ctaText: string;
   linkUrl: string;
   contactEmail: string;
   imageUrl: string;
+  bgImageUrl: string;
+  bgPosX: number;
+  bgPosY: number;
+  bgScale: number;
+  bgOverlayOpacity: number;
 }
 
 export interface AdThemeClasses {
@@ -44,6 +75,11 @@ export interface AdThemeClasses {
 }
 
 export const AD_SLOT_COUNT = 4;
+
+export const DEFAULT_BG_POS_X = 50;
+export const DEFAULT_BG_POS_Y = 50;
+export const DEFAULT_BG_SCALE = 100;
+export const DEFAULT_BG_OVERLAY_OPACITY = 45;
 
 export const AD_SLOT_THEMES: readonly AdSlotTheme[] = [
   'emerald',
@@ -114,13 +150,19 @@ export const DEFAULT_AD_SLOTS: EditableAdSlot[] = [
     theme: 'emerald',
     badgeText: 'پذیرش تبلیغات',
     subLabel: 'جایگاه آگهی',
-    icon: '📣',
+    icon: 'megaphone',
+    iconImageUrl: '',
     title: 'تبلیغات خود را به ما بسپارید',
     tagline: 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
     ctaText: 'سفارش تبلیغات',
     linkUrl: '',
     contactEmail: 'justhawkstuff@gmail.com',
     imageUrl: '',
+    bgImageUrl: '',
+    bgPosX: DEFAULT_BG_POS_X,
+    bgPosY: DEFAULT_BG_POS_Y,
+    bgScale: DEFAULT_BG_SCALE,
+    bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
   },
   {
     id: 'ad_slot_2',
@@ -128,13 +170,19 @@ export const DEFAULT_AD_SLOTS: EditableAdSlot[] = [
     theme: 'purple',
     badgeText: 'پذیرش تبلیغات',
     subLabel: 'جایگاه آگهی',
-    icon: '📣',
+    icon: 'megaphone',
+    iconImageUrl: '',
     title: 'تبلیغات خود را به ما بسپارید',
     tagline: 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
     ctaText: 'سفارش تبلیغات',
     linkUrl: '',
     contactEmail: 'justhawkstuff@gmail.com',
     imageUrl: '',
+    bgImageUrl: '',
+    bgPosX: DEFAULT_BG_POS_X,
+    bgPosY: DEFAULT_BG_POS_Y,
+    bgScale: DEFAULT_BG_SCALE,
+    bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
   },
   {
     id: 'ad_slot_3',
@@ -142,13 +190,19 @@ export const DEFAULT_AD_SLOTS: EditableAdSlot[] = [
     theme: 'sky',
     badgeText: 'شبکه‌های اجتماعی',
     subLabel: 'صفحات رسمی',
-    icon: '🥦',
+    icon: 'sprout',
+    iconImageUrl: '',
     title: 'کلمباز در تلگرام و ایکس',
     tagline: 'چالش‌های روزانه، خبرهای تازه و دورهمی کلمبازها را دنبال کنید:',
     ctaText: 'دنبال کردن',
     linkUrl: '',
     contactEmail: '',
     imageUrl: '',
+    bgImageUrl: '',
+    bgPosX: DEFAULT_BG_POS_X,
+    bgPosY: DEFAULT_BG_POS_Y,
+    bgScale: DEFAULT_BG_SCALE,
+    bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
   },
   {
     id: 'ad_slot_4',
@@ -156,15 +210,77 @@ export const DEFAULT_AD_SLOTS: EditableAdSlot[] = [
     theme: 'amber',
     badgeText: 'پذیرش تبلیغات',
     subLabel: 'جایگاه آگهی',
-    icon: '📣',
+    icon: 'megaphone',
+    iconImageUrl: '',
     title: 'تبلیغات خود را به ما بسپارید',
     tagline: 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
     ctaText: 'سفارش تبلیغات',
     linkUrl: '',
     contactEmail: 'justhawkstuff@gmail.com',
     imageUrl: '',
+    bgImageUrl: '',
+    bgPosX: DEFAULT_BG_POS_X,
+    bgPosY: DEFAULT_BG_POS_Y,
+    bgScale: DEFAULT_BG_SCALE,
+    bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
   },
 ];
+
+const LEGACY_EMOJI_TO_ICON: Record<string, AdSlotIconKey> = {
+  '📣': 'megaphone',
+  '📢': 'megaphone',
+  '🥦': 'sprout',
+  '🌱': 'sprout',
+  '✨': 'sparkles',
+  '🛍️': 'shopping-bag',
+  '🛍': 'shopping-bag',
+  '🎁': 'gift',
+  '☕': 'coffee',
+  '⭐': 'star',
+  '🔥': 'flame',
+  '🚀': 'rocket',
+  '❤️': 'heart',
+  '👑': 'crown',
+  '🌐': 'globe',
+  '🏷️': 'tag',
+  '🏆': 'award',
+  '⚡': 'zap',
+  '🎵': 'music',
+  '🎮': 'gamepad',
+};
+
+const VALID_ICON_SET = new Set<string>(AD_SLOT_ICON_KEYS);
+
+export function normalizeAdSlotIconKey(
+  raw: unknown,
+  fallback: AdSlotIconKey = 'megaphone'
+): AdSlotIconKey {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (VALID_ICON_SET.has(trimmed)) {
+    return trimmed as AdSlotIconKey;
+  }
+  const lower = trimmed.toLowerCase();
+  if (VALID_ICON_SET.has(lower)) {
+    return lower as AdSlotIconKey;
+  }
+  if (LEGACY_EMOJI_TO_ICON[trimmed]) {
+    return LEGACY_EMOJI_TO_ICON[trimmed];
+  }
+  return fallback;
+}
+
+export function clampAdBgNumber(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, num)));
+}
 
 export function cloneDefaultAdSlots(): EditableAdSlot[] {
   return DEFAULT_AD_SLOTS.map((slot) => ({ ...slot }));
@@ -255,16 +371,35 @@ export function validateAdSlotsInput(input: unknown): {
     const tagline = clampString(obj.tagline, 220);
     const badgeText = clampString(obj.badgeText, 40) || def.badgeText;
     const subLabel = clampString(obj.subLabel, 40);
-    const icon = clampString(obj.icon, 12) || def.icon;
+    const icon = normalizeAdSlotIconKey(obj.icon, variant === 'social' ? 'sprout' : def.icon);
+    const iconImageUrl = typeof obj.iconImageUrl === 'string' ? obj.iconImageUrl.trim() : '';
     const ctaText = clampString(obj.ctaText, 50) || def.ctaText;
     const linkUrl = typeof obj.linkUrl === 'string' ? obj.linkUrl.trim() : '';
     const imageUrl = typeof obj.imageUrl === 'string' ? obj.imageUrl.trim() : '';
+    const bgImageUrl = typeof obj.bgImageUrl === 'string' ? obj.bgImageUrl.trim() : '';
     const contactEmail = clampString(obj.contactEmail, 120);
+
+    const bgPosX = clampAdBgNumber(obj.bgPosX, 0, 100, DEFAULT_BG_POS_X);
+    const bgPosY = clampAdBgNumber(obj.bgPosY, 0, 100, DEFAULT_BG_POS_Y);
+    const bgScale = clampAdBgNumber(obj.bgScale, 100, 220, DEFAULT_BG_SCALE);
+    const bgOverlayOpacity = clampAdBgNumber(
+      obj.bgOverlayOpacity,
+      0,
+      85,
+      DEFAULT_BG_OVERLAY_OPACITY
+    );
 
     if (!isSafeAdLinkUrl(linkUrl)) {
       return {
         valid: false,
         error: `Slot ${i + 1} link URL must start with https://`,
+      };
+    }
+
+    if (!isSafeAdImageUrl(iconImageUrl)) {
+      return {
+        valid: false,
+        error: `Slot ${i + 1} icon image URL must be an https:// URL or an uploaded media path.`,
       };
     }
 
@@ -275,6 +410,13 @@ export function validateAdSlotsInput(input: unknown): {
       };
     }
 
+    if (!isSafeAdImageUrl(bgImageUrl)) {
+      return {
+        valid: false,
+        error: `Slot ${i + 1} background image URL must be an https:// URL or an uploaded media path.`,
+      };
+    }
+
     normalized.push({
       id: `ad_slot_${i + 1}`,
       variant,
@@ -282,12 +424,18 @@ export function validateAdSlotsInput(input: unknown): {
       badgeText,
       subLabel,
       icon,
+      iconImageUrl,
       title,
       tagline,
       ctaText,
       linkUrl,
       contactEmail,
       imageUrl,
+      bgImageUrl,
+      bgPosX,
+      bgPosY,
+      bgScale,
+      bgOverlayOpacity,
     });
   }
 

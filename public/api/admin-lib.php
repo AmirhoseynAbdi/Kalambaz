@@ -714,13 +714,19 @@ function getDefaultAdSlotsPhp(): array {
             'theme' => 'emerald',
             'badgeText' => 'پذیرش تبلیغات',
             'subLabel' => 'جایگاه آگهی',
-            'icon' => '📣',
+            'icon' => 'megaphone',
+            'iconImageUrl' => '',
             'title' => 'تبلیغات خود را به ما بسپارید',
             'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
             'ctaText' => 'سفارش تبلیغات',
             'linkUrl' => '',
             'contactEmail' => 'justhawkstuff@gmail.com',
             'imageUrl' => '',
+            'bgImageUrl' => '',
+            'bgPosX' => 50,
+            'bgPosY' => 50,
+            'bgScale' => 100,
+            'bgOverlayOpacity' => 45,
         ],
         [
             'id' => 'ad_slot_2',
@@ -728,13 +734,19 @@ function getDefaultAdSlotsPhp(): array {
             'theme' => 'purple',
             'badgeText' => 'پذیرش تبلیغات',
             'subLabel' => 'جایگاه آگهی',
-            'icon' => '📣',
+            'icon' => 'megaphone',
+            'iconImageUrl' => '',
             'title' => 'تبلیغات خود را به ما بسپارید',
             'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
             'ctaText' => 'سفارش تبلیغات',
             'linkUrl' => '',
             'contactEmail' => 'justhawkstuff@gmail.com',
             'imageUrl' => '',
+            'bgImageUrl' => '',
+            'bgPosX' => 50,
+            'bgPosY' => 50,
+            'bgScale' => 100,
+            'bgOverlayOpacity' => 45,
         ],
         [
             'id' => 'ad_slot_3',
@@ -742,13 +754,19 @@ function getDefaultAdSlotsPhp(): array {
             'theme' => 'sky',
             'badgeText' => 'شبکه‌های اجتماعی',
             'subLabel' => 'صفحات رسمی',
-            'icon' => '🥦',
+            'icon' => 'sprout',
+            'iconImageUrl' => '',
             'title' => 'کلمباز در تلگرام و ایکس',
             'tagline' => 'چالش‌های روزانه، خبرهای تازه و دورهمی کلمبازها را دنبال کنید:',
             'ctaText' => 'دنبال کردن',
             'linkUrl' => '',
             'contactEmail' => '',
             'imageUrl' => '',
+            'bgImageUrl' => '',
+            'bgPosX' => 50,
+            'bgPosY' => 50,
+            'bgScale' => 100,
+            'bgOverlayOpacity' => 45,
         ],
         [
             'id' => 'ad_slot_4',
@@ -756,15 +774,66 @@ function getDefaultAdSlotsPhp(): array {
             'theme' => 'amber',
             'badgeText' => 'پذیرش تبلیغات',
             'subLabel' => 'جایگاه آگهی',
-            'icon' => '📣',
+            'icon' => 'megaphone',
+            'iconImageUrl' => '',
             'title' => 'تبلیغات خود را به ما بسپارید',
             'tagline' => 'جهت سفارش و رزرو تبلیغات در کلمباز با ما در تماس باشید:',
             'ctaText' => 'سفارش تبلیغات',
             'linkUrl' => '',
             'contactEmail' => 'justhawkstuff@gmail.com',
             'imageUrl' => '',
+            'bgImageUrl' => '',
+            'bgPosX' => 50,
+            'bgPosY' => 50,
+            'bgScale' => 100,
+            'bgOverlayOpacity' => 45,
         ],
     ];
+}
+
+function normalizeAdSlotIconPhp($raw, string $fallback = 'megaphone'): string {
+    $allowedIcons = [
+        'megaphone', 'sprout', 'sparkles', 'shopping-bag', 'gift', 'coffee',
+        'star', 'flame', 'rocket', 'heart', 'crown', 'globe', 'percent',
+        'tag', 'award', 'zap', 'music', 'gamepad', 'none',
+    ];
+    $legacyMap = [
+        '📣' => 'megaphone',
+        '📢' => 'megaphone',
+        '🥦' => 'sprout',
+        '🌱' => 'sprout',
+        '✨' => 'sparkles',
+        '🛍️' => 'shopping-bag',
+        '🛍' => 'shopping-bag',
+        '🎁' => 'gift',
+        '☕' => 'coffee',
+        '⭐' => 'star',
+        '🔥' => 'flame',
+        '🚀' => 'rocket',
+        '❤️' => 'heart',
+        '👑' => 'crown',
+        '🌐' => 'globe',
+        '🏷️' => 'tag',
+        '🏆' => 'award',
+        '⚡' => 'zap',
+        '🎵' => 'music',
+        '🎮' => 'gamepad',
+    ];
+    if (!is_string($raw)) return $fallback;
+    $trimmed = trim($raw);
+    if ($trimmed === '') return $fallback;
+    $lower = strtolower($trimmed);
+    if (in_array($lower, $allowedIcons, true)) return $lower;
+    if (isset($legacyMap[$trimmed])) return $legacyMap[$trimmed];
+    return $fallback;
+}
+
+function clampAdBgNumberPhp($raw, int $min, int $max, int $fallback): int {
+    if (!is_numeric($raw)) return $fallback;
+    $num = (int)round((float)$raw);
+    if ($num < $min) return $min;
+    if ($num > $max) return $max;
+    return $num;
 }
 
 function isSafeAdLinkUrlPhp(string $url): bool {
@@ -825,19 +894,31 @@ function validateAdSlotsPhp($input): array {
         $badgeText = isset($item['badgeText']) && is_string($item['badgeText']) ? mb_substr(trim($item['badgeText']), 0, 40, 'UTF-8') : '';
         if ($badgeText === '') $badgeText = $def['badgeText'];
         $subLabel = isset($item['subLabel']) && is_string($item['subLabel']) ? mb_substr(trim($item['subLabel']), 0, 40, 'UTF-8') : '';
-        $icon = isset($item['icon']) && is_string($item['icon']) ? mb_substr(trim($item['icon']), 0, 12, 'UTF-8') : '';
-        if ($icon === '') $icon = $def['icon'];
+        $icon = normalizeAdSlotIconPhp($item['icon'] ?? null, $variant === 'social' ? 'sprout' : $def['icon']);
+        $iconImageUrl = isset($item['iconImageUrl']) && is_string($item['iconImageUrl']) ? trim($item['iconImageUrl']) : '';
         $ctaText = isset($item['ctaText']) && is_string($item['ctaText']) ? mb_substr(trim($item['ctaText']), 0, 50, 'UTF-8') : '';
         if ($ctaText === '') $ctaText = $def['ctaText'];
         $linkUrl = isset($item['linkUrl']) && is_string($item['linkUrl']) ? trim($item['linkUrl']) : '';
         $imageUrl = isset($item['imageUrl']) && is_string($item['imageUrl']) ? trim($item['imageUrl']) : '';
+        $bgImageUrl = isset($item['bgImageUrl']) && is_string($item['bgImageUrl']) ? trim($item['bgImageUrl']) : '';
         $contactEmail = isset($item['contactEmail']) && is_string($item['contactEmail']) ? mb_substr(trim($item['contactEmail']), 0, 120, 'UTF-8') : '';
+
+        $bgPosX = clampAdBgNumberPhp($item['bgPosX'] ?? null, 0, 100, 50);
+        $bgPosY = clampAdBgNumberPhp($item['bgPosY'] ?? null, 0, 100, 50);
+        $bgScale = clampAdBgNumberPhp($item['bgScale'] ?? null, 100, 220, 100);
+        $bgOverlayOpacity = clampAdBgNumberPhp($item['bgOverlayOpacity'] ?? null, 0, 85, 45);
 
         if (!isSafeAdLinkUrlPhp($linkUrl)) {
             return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' link URL must start with https://'];
         }
+        if (!isSafeAdImageUrlPhp($iconImageUrl)) {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' icon image URL must be an https:// URL or an uploaded media path.'];
+        }
         if (!isSafeAdImageUrlPhp($imageUrl)) {
             return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' image URL must be an https:// URL or an uploaded media path.'];
+        }
+        if (!isSafeAdImageUrlPhp($bgImageUrl)) {
+            return ['valid' => false, 'error' => 'Slot ' . ($i + 1) . ' background image URL must be an https:// URL or an uploaded media path.'];
         }
 
         $normalized[] = [
@@ -847,12 +928,18 @@ function validateAdSlotsPhp($input): array {
             'badgeText' => $badgeText,
             'subLabel' => $subLabel,
             'icon' => $icon,
+            'iconImageUrl' => $iconImageUrl,
             'title' => $title,
             'tagline' => $tagline,
             'ctaText' => $ctaText,
             'linkUrl' => $linkUrl,
             'contactEmail' => $contactEmail,
             'imageUrl' => $imageUrl,
+            'bgImageUrl' => $bgImageUrl,
+            'bgPosX' => $bgPosX,
+            'bgPosY' => $bgPosY,
+            'bgScale' => $bgScale,
+            'bgOverlayOpacity' => $bgOverlayOpacity,
         ];
     }
 
